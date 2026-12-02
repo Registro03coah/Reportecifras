@@ -162,7 +162,6 @@ function procesarYMostrarDatos(datosAProcesar = bdMadreGlobal) {
      
     if (datosAProcesar.length === 0) return;
      
-    // ORDENAMIENTO: Remesa descendente (mayor a menor), y Módulo ascendente (050351, 050353, 050354)
     let datosOrdenados = [...datosAProcesar].sort((a, b) => {
         const objRemesa = ESTRUCTURA_DIAS.find(c => c.key === 'REMESA') || { key: 'REMESA', num: 39 };
         const objModulo = ESTRUCTURA_DIAS.find(c => c.key === 'MODULO') || { key: 'MODULO', num: 47 };
@@ -170,12 +169,12 @@ function procesarYMostrarDatos(datosAProcesar = bdMadreGlobal) {
         let remA = String(obtenerValorFila(a, objRemesa)).trim();
         let remB = String(obtenerValorFila(b, objRemesa)).trim();
         if (remA !== remB) {
-            return remB.localeCompare(remA, undefined, { numeric: true }); // Mayor a menor (descendente)
+            return remB.localeCompare(remA, undefined, { numeric: true });
         }
 
         let modA = String(obtenerValorFila(a, objModulo)).trim();
         let modB = String(obtenerValorFila(b, objModulo)).trim();
-        return modA.localeCompare(modB, undefined, { numeric: true }); // Orden de módulos específico
+        return modA.localeCompare(modB, undefined, { numeric: true });
     });
 
     datosOrdenados.forEach(fila => {
@@ -193,7 +192,6 @@ function procesarYMostrarDatos(datosAProcesar = bdMadreGlobal) {
     });
 }
 
-// Lógica del buscador en tiempo real
 document.addEventListener("DOMContentLoaded", () => {
     const inputBuscador = document.getElementById('inputBuscadorDias');
     if (inputBuscador) {
@@ -214,10 +212,8 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 });
 
-// Inicialización de la cabecera
 construirHeaderTabla();
 
-// Conexión de Firebase
 onValue(ref(db, ".info/connected"), (snap) => {
     const sem = document.getElementById("semaforoConexion");
     if(!sem) return;
