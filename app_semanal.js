@@ -25,8 +25,8 @@ const COLUMNAS_SEMANAL_KEYS = [
     "RECHAZOS_DE_MAC_34", "RECHAZOS_DE_MAC_35", "CANCELADOS", "TOTAL_DE_MOVIMIENTOS", 
     "CIF-05", "SOLICITUD_EXPEDICION", "SOLICITUD_RECTIFICACION", "DEMANDA_DE_JUICIO", 
     "INICIALES_S", "ACTUALIZACION", "RECIBIDAS_DE_OTROS_TIPOS", "IMPORTADAS", "EXPORTADAS", 
-    "ENTREGADAS", "ANEXAS_A_FUAR", "RESGUARDO", "SOLICITUD_DE_REIMPRESION", "RECIBO_Y_O_EXTRAVIO", 
-    "RETIRADAS_POR_OTRA_CAUSA", "SOBRANTES", "DUPLICADO", "DISPONIBLES_TOTAL", "DISPONIBLES_DE_SOL_DE_EXP", 
+    "ENTREGADAS", "ANEXAS_A_FUAR", "RESGUARDO", "SOLICITUD_DE_REIMPRESION", "ROBO_Y_O_EXTRAVIO", 
+    "RETIRADAS_POR_CAUSA", "SOBRANTES", "DUPLICADOS", "DISPONIBLES_TOTAL", "DISPONIBLES_DE_SOL_DE_EXP", 
     "REIMPRE_FUERA_DEL_SISTEMA", "CREDEN_DEVUELTAS_POR_TERCEROS", "CRED_PRODUCTO_DE_REGISTRO_DUPLICADO", 
     "CRED_PROD_CANJE_POR_NUEVA", "DIAS_TRABAJADOS", "CONFIGURACION"
 ];
@@ -47,6 +47,31 @@ onValue(connectedRef, (snap) => {
     }
 });
 
+function leerCampoSemanal(reg, colKey) {
+    if (!reg) return "";
+    if (reg[colKey] !== undefined && reg[colKey] !== null && String(reg[colKey]).trim() !== "") {
+        return reg[colKey];
+    }
+    const respaldos = {
+        "RETIRADAS_POR_CAUSA": ["RETIRADAS_POR_OTRA_CAUSA"],
+        "ROBO_Y_O_EXTRAVIO": ["RECIBO_Y_O_EXTRAVIO"],
+        "DUPLICADOS": ["DUPLICADO"]
+    };
+    const aliases = respaldos[colKey] || [];
+    for (const alt of aliases) {
+        if (reg[alt] !== undefined && reg[alt] !== null && String(reg[alt]).trim() !== "") {
+            return reg[alt];
+        }
+    }
+    return reg[colKey] ?? "";
+}
+
+function aNumSemanal(val) {
+    if (val === undefined || val === null || val === "") return 0;
+    const n = parseFloat(String(val).replace(/,/g, "").trim());
+    return isNaN(n) ? 0 : n;
+}
+
 function construirHeaderTabla(selectorTabla) {
     const thead = document.querySelector(`${selectorTabla} thead`);
     if(!thead) return;
@@ -58,7 +83,6 @@ function construirHeaderTabla(selectorTabla) {
         let thT = document.createElement('th');
         let nombreVisual = colKey.replace(/_/g, ' ')
                                     .replace('SOLICITU DE', 'SOLICITUD DE')
-                                    .replace('DUPLICADO', 'DUPLICADOS')
                                     .replace('CORR__', 'CORR ')
                                     .replace('CREDEN DEVUELTAS POR TERCEROS', 'DEVUELTAS POR TERCEROS');
         
@@ -153,7 +177,8 @@ function renderTablaSemanal() {
             let tr = document.createElement('tr');
             COLUMNAS_SEMANAL_KEYS.forEach(colKey => {
                 let td = document.createElement('td');
-                td.innerText = reg[colKey] !== undefined && reg[colKey] !== null ? reg[colKey] : "0";
+                let val = leerCampoSemanal(reg, colKey);
+                td.innerText = val !== undefined && val !== null && val !== "" ? val : "0";
                 tr.appendChild(td);
             });
             tbody.appendChild(tr);
@@ -181,13 +206,12 @@ function renderTablaSemanal() {
                 let td = document.createElement('td');
                 if (colKey === "MODULO") td.innerText = modNombre;
                 else if (["INICIAL", "FINAL", "INICIALES_S", "CONFIGURACION", "ENT", "DTTO"].includes(colKey)) {
-                    td.innerText = registrosMod[0][colKey] || (["INICIAL", "FINAL", "INICIALES_S", "CONFIGURACION"].includes(colKey) ? "0" : "");
+                    td.innerText = leerCampoSemanal(registrosMod[0], colKey) || (["INICIAL", "FINAL", "INICIALES_S", "CONFIGURACION"].includes(colKey) ? "0" : "");
                 }
                 else {
                     let sumaCol = 0;
                     registrosMod.forEach(reg => {
-                        let val = parseFloat(reg[colKey] || 0);
-                        if (!isNaN(val)) sumaCol += val;
+                        sumaCol += aNumSemanal(leerCampoSemanal(reg, colKey));
                     });
                     td.innerText = sumaCol;
                 }
@@ -224,8 +248,7 @@ function renderGranTotalDesdeRegistros(tbody, listaRegistros) {
         else {
             let sumaTotalRemesa = 0;
             listaRegistros.forEach(reg => {
-                let val = parseFloat(reg[colKey] || 0);
-                if (!isNaN(val)) sumaTotalRemesa += val;
+                sumaTotalRemesa += aNumSemanal(leerCampoSemanal(reg, colKey));
             });
             td.innerText = sumaTotalRemesa;
         }
@@ -312,16 +335,13 @@ function cargarYCalcularSGC() {
     const thRemesa = document.getElementById('thRemesaSGC');
     if(thRemesa) thRemesa.innerText = "Remesa: " + remesaActual;
 
-    // Función auxiliar que busca primero en bdtotalesGlobal, y si no encuentra, hace respaldo en bdMadreGlobal
     function obtenerValorModulo(moduloId, columnaKey) {
-        // Buscar en bdtotales por remesa y módulo exacto (ej. 50351, 50353, 50354)
         let regMod = bdtotalesGlobal.find(r => 
             String(r['REMESA'] || '').trim() === String(remesaActual) && 
             String(r['MODULO'] || '').trim() === String(moduloId)
         );
 
         if (!regMod) {
-            // Respaldar buscando en bdMadreGlobal si no estuviera consolidado en bdtotales
             let regs = bdMadreGlobal.filter(r => 
                 String(r['REMESA'] || '').trim() === String(remesaActual) && 
                 String(r['MODULO'] || '').trim() === String(moduloId)
@@ -329,22 +349,19 @@ function cargarYCalcularSGC() {
             if (regs.length > 0) {
                 let sumaCol = 0;
                 regs.forEach(reg => {
-                    let val = parseFloat(reg[columnaKey] || 0);
-                    if (!isNaN(val)) sumaCol += val;
+                    sumaCol += aNumSemanal(leerCampoSemanal(reg, columnaKey));
                 });
                 return sumaCol;
             }
             return 0;
         }
-        return parseFloat(regMod[columnaKey]) || 0;
+        return aNumSemanal(leerCampoSemanal(regMod, columnaKey));
     }
 
-    // Obtener Total de Trámites por módulo desde bdtotales
     let t51 = obtenerValorModulo('50351', 'TOTAL_DE_TRAMITES');
     let t53 = obtenerValorModulo('50353', 'TOTAL_DE_TRAMITES');
     let t54 = obtenerValorModulo('50354', 'TOTAL_DE_TRAMITES');
 
-    // Rellenar campos de Trámites Aplicados, Total Trámites y Fichas Requisitadas
     let el1 = document.querySelector('[data-key="tramites_aplicados_1"]');
     let el2 = document.querySelector('[data-key="tramites_aplicados_2"]');
     let el3 = document.querySelector('[data-key="tramites_aplicados_3"]');
@@ -366,7 +383,6 @@ function cargarYCalcularSGC() {
     if(fr2) fr2.value = t53;
     if(fr3) fr3.value = t54;
 
-    // Cálculo exacto del 10% del total de trámites de cada módulo individual para Trámites Exitosos
     let te1 = document.querySelector('[data-key="tramites_exitosos_1"]');
     let te2 = document.querySelector('[data-key="tramites_exitosos_2"]');
     let te3 = document.querySelector('[data-key="tramites_exitosos_3"]');
@@ -374,7 +390,6 @@ function cargarYCalcularSGC() {
     if(te2) te2.value = Math.round(t53 * 0.10 * 100) / 100;
     if(te3) te3.value = Math.round(t54 * 0.10 * 100) / 100;
 
-    // Transacciones aceptadas y procesadas
     let ta51 = obtenerValorModulo('50351', 'TOTAL_DE_MOVIMIENTOS');
     let ta53 = obtenerValorModulo('50353', 'TOTAL_DE_MOVIMIENTOS');
     let ta54 = obtenerValorModulo('50354', 'TOTAL_DE_MOVIMIENTOS');
@@ -393,7 +408,6 @@ function cargarYCalcularSGC() {
     if(ta_pr2) ta_pr2.value = ta53;
     if(ta_pr3) ta_pr3.value = ta54;
 
-    // Credenciales entregadas / recibidas / inconsistentes
     let cr51 = obtenerValorModulo('50351', 'ENTREGADAS');
     let cr53 = obtenerValorModulo('50353', 'ENTREGADAS');
     let cr54 = obtenerValorModulo('50354', 'ENTREGADAS');
@@ -412,7 +426,6 @@ function cargarYCalcularSGC() {
     if(cr_rec2) cr_rec2.value = cr53;
     if(cr_rec3) cr_rec3.value = cr54;
 
-    // Resguardo
     let res51 = obtenerValorModulo('50351', 'RESGUARDO');
     let res53 = obtenerValorModulo('50353', 'RESGUARDO');
     let res54 = obtenerValorModulo('50354', 'RESGUARDO');
@@ -424,10 +437,9 @@ function cargarYCalcularSGC() {
     if(cr_res2) cr_res2.value = res53;
     if(cr_res3) cr_res3.value = res54;
 
-    // Disponibles SIIRFE
-    let disp51 = obtenerValorModulo('50351', 'DISPONIBLES_TOTALES');
-    let disp53 = obtenerValorModulo('50353', 'DISPONIBLES_TOTALES');
-    let disp54 = obtenerValorModulo('50354', 'DISPONIBLES_TOTALES');
+    let disp51 = obtenerValorModulo('50351', 'DISPONIBLES_TOTAL');
+    let disp53 = obtenerValorModulo('50353', 'DISPONIBLES_TOTAL');
+    let disp54 = obtenerValorModulo('50354', 'DISPONIBLES_TOTAL');
 
     let si1 = document.querySelector('[data-key="siirfe_1"]');
     let si2 = document.querySelector('[data-key="siirfe_2"]');
@@ -436,7 +448,6 @@ function cargarYCalcularSGC() {
     if(si2) si2.value = disp53;
     if(si3) si3.value = disp54;
 
-    // Entregadas / Solicitadas
     let ent51 = obtenerValorModulo('50351', 'ENTREGADAS');
     let ent53 = obtenerValorModulo('50353', 'ENTREGADAS');
     let ent54 = obtenerValorModulo('50354', 'ENTREGADAS');
@@ -455,7 +466,6 @@ function cargarYCalcularSGC() {
     if(cs2) cs2.value = ent53;
     if(cs3) cs3.value = ent54;
 
-    // Cargar si existen valores previos guardados independientemente en Firebase para esta remesa SGC
     if (window.db) {
         const dbRef = ref(window.db, `sgc_remesas/${remesaActual}`);
         get(dbRef).then((snapshot) => {
