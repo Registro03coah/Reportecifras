@@ -35,6 +35,12 @@ MAPA_NUMEROS["MODULO"] = 48;
 
 function obtenerNumeroColumna(key) { return MAPA_NUMEROS[key] || '-'; }
 
+function aNumAcum(val) {
+    if (val === undefined || val === null || val === "") return 0;
+    const n = parseFloat(String(val).replace(/,/g, "").trim());
+    return isNaN(n) ? 0 : n;
+}
+
 window.copiarTablaExcel = function(tablaId) {
     const tabla = document.getElementById(tablaId);
     if (!tabla) return;
@@ -95,11 +101,16 @@ function limpiarStr(str) {
 
 function obtenerValorFlexible(objetoRegistro, claveBuscada) {
     if (!objetoRegistro) return "";
-    if (objetoRegistro[claveBuscada] !== undefined) return objetoRegistro[claveBuscada];
+    if (objetoRegistro[claveBuscada] !== undefined && objetoRegistro[claveBuscada] !== "") return objetoRegistro[claveBuscada];
     let claveLimpiada = limpiarStr(claveBuscada);
     let llaveEncontrada = Object.keys(objetoRegistro).find(k => limpiarStr(k) === claveLimpiada);
-    if (llaveEncontrada !== undefined) return objetoRegistro[llaveEncontrada];
-    return "";
+    if (llaveEncontrada !== undefined && objetoRegistro[llaveEncontrada] !== "") return objetoRegistro[llaveEncontrada];
+
+    if (claveLimpiada === "RETIRADAS_POR_CAUSA") {
+        let alt = Object.keys(objetoRegistro).find(k => limpiarStr(k) === "RETIRADAS_POR_OTRA_CAUSA");
+        if (alt !== undefined) return objetoRegistro[alt];
+    }
+    return objetoRegistro[claveBuscada] ?? "";
 }
 
 function renderTabla() {
@@ -111,7 +122,6 @@ function renderTabla() {
         contenedorTabla.style.overflowY = "visible";
     }
 
-    // TRABAJAR ESTRICTAMENTE CON BDTOTALES
     let remesasDisponibles = [...new Set(bdtotalesGlobal.map(x => obtenerValorFlexible(x, 'REMESA')))].filter(x => x !== "").sort((a, b) => {
         let numA = parseInt(a, 10) || 0;
         let numB = parseInt(b, 10) || 0;
@@ -187,8 +197,7 @@ function renderTabla() {
 
         regsMod.forEach(r => {
             Object.keys(sumasMod).forEach(c => {
-                let v = parseFloat(obtenerValorFlexible(r, c) || 0);
-                if(!isNaN(v)) sumasMod[c] += v;
+                sumasMod[c] += aNumAcum(obtenerValorFlexible(r, c));
             });
         });
 
@@ -290,9 +299,6 @@ function renderTabla() {
     });
     tbody.appendChild(trT);
 
-    // ==========================================
-    // SINCRONIZACIÓN AUTOMÁTICA CON FIREBASE (Espejo para Reportesdto03)
-    // ==========================================
     let tablaEl = document.getElementById('tablaAcumulado');
     if (tablaEl) {
         let theadEl = tablaEl.querySelector('thead');
@@ -306,7 +312,6 @@ function renderTabla() {
     }
 }
 
-// Cargar exclusivamente los datos de bdtotales al iniciar
 function iniciarCargaDatos() {
     construirHeaderTabla();
     get(ref(db, 'bdtotales')).then((snapshot) => {
@@ -322,7 +327,6 @@ function iniciarCargaDatos() {
     });
 }
 
-// Configurar eventos de entrada para los campos de rango de remesas
 document.addEventListener("DOMContentLoaded", () => {
     iniciarCargaDatos();
 
