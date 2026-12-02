@@ -39,6 +39,21 @@ function getProp(obj, key) {
     return foundKey !== undefined ? obj[foundKey] : '';
 }
 
+// Mapeo de variantes/duplicados a una clave única para el cuestionario y tabla
+const ALIAS_CAMPO_UNICO = {
+    'REPOSICION_IMPRESIONES': 'REPOSICION_REIMPRESIONES',
+    'REPOSISION_REIMPRESIONES': 'REPOSICION_REIMPRESIONES',
+    'DUPLICADO': 'DUPLICADOS',
+    'SRIPT_EJECUTADO': 'SCRIPT_EJECUTADO',
+    'TOTAL_DE_ANEXO_DE_RECHAZO': 'TOTAL_DE_ANEXOS_POR_RECHAZO'
+};
+
+function canonizarCampo(k) {
+    const limpia = String(k || '').toUpperCase().trim();
+    if (!limpia || limpia === 'UNDEFINED') return '';
+    return ALIAS_CAMPO_UNICO[limpia] || limpia;
+}
+
 function normalizarRegistroTotales(item) {
     if (!item || typeof item !== 'object') return item;
     const copia = { ...item };
@@ -49,7 +64,7 @@ function normalizarRegistroTotales(item) {
     const sumaRepoReimp = String(repo + reimp);
 
     copia.REPOSICION_REIMPRESIONES = sumaRepoReimp;
-    copia.REPOSICION_IMPRESIONES = sumaRepoReimp;
+    delete copia.REPOSICION_IMPRESIONES;
     delete copia.REPOSISION_REIMPRESIONES;
 
     const tramites = getProp(copia, 'TOTAL_DE_TRAMITES');
@@ -78,12 +93,12 @@ function generarIdMac(remesa, modulo) {
     return `${modDigits}${numPart}${suffix}`;
 }
 
-// Lista sin duplicados (se eliminó RETIRADAS_POR_CAUSA repetido y se unificó REPOSICION_REIMPRESIONES)
+// Lista ordenada sin duplicados
 const ordenDeseado = [
     'IDMAC', 'REMESA', 'DTTO', 'MODULO',
     'INICIAL', 'FINAL', 'TOTAL_DE_FOLIOS', 'NO_UTILIZADOS',
     'INSCRIPCIONES', 'CORRECCION_DE_DATOS_PERSONALES', 'CAMBIO_DE_DOMICILIO',
-    'REPOSICION', 'REIMPRESION', 'REPOSICION_REIMPRESIONES', 'REPOSICION_IMPRESIONES',
+    'REPOSICION', 'REIMPRESION', 'REPOSICION_REIMPRESIONES',
     'CORR_DE_DATOS_DIRECCION', 'REINCORPORACION', 'REEMPLAZO',
     'TOTAL_DE_TRAMITES', 'RECHAZOS_DE_MAC_34', 'RECHAZOS_DE_MAC_35', 'CANCELADOS',
     'TOTAL_DE_MOVIMIENTOS', 'CIF-05',
@@ -98,30 +113,49 @@ const ordenDeseado = [
     'DIAS_TRABAJADOS', 'CONFIGURACION', 'FICHAS_ENTREGADAS', 'FICHAS_ATENDIDAS',
     'DISPONIBLES_DE_SOL_DE_EXP', 'DATOS_ERRONEOS', 'FOTO_MAL_IMPRESA',
     'SOLICITUD_EXPEDICION_REPATRIADOS', '34_IMAGEN_INCONSISTENTE', '35_MOVIMIENTO_POSTERIOR',
-    'ENT', 'SRIPT_EJECUTADO', 'FOLIO_NEC', 'CARTOGRAFIA', 'LOTES_DE_CREDENCIALES',
+    'ENT', 'SCRIPT_EJECUTADO', 'FOLIO_NEC', 'CARTOGRAFIA', 'LOTES_DE_CREDENCIALES',
     'REGISTRADAS_POR_DIA', 'FALTANTES', 'OBSERVACIONES', 'MAC_QUE_RECIBE', 'MAC_QUE_ENTREGA',
     'MAL_IMPRESA', 'ERROR_EN_CARTOGRAFIA', 'DEFUNCION', 'SUSPENSION',
     'ERROR_EN_NUM_DE_EMISION', 'PERDIDA_DE_VIGENCIA', 'MOV_POST',
-    'ANEXAS_A_SOLICITUD', 'OTRAS_BAJAS', 'TOTAL_DE_ANEXO_DE_RECHAZO'
+    'ANEXAS_A_SOLICITUD', 'OTRAS_BAJAS', 'TOTAL_DE_ANEXOS_POR_RECHAZO',
+    'DIA', 'FECHA', 'HORAS_TRABAJADAS', 'SEDES', 'RETIRADA_POR_REIMPRESION',
+    'NUMERO_DE_ARCHIVOS_DE_TRANSACCION_ACEPTADOS', 'NUMERO_DE_FICHAS_REQUISITADAS',
+    'NUMERO_DE_TRAMITES_APLICADOS', 'TOTAL_DE_ANEXOS_POR_RECHAZO',
+    'TOTAL_DE_ARCHIVOS_DE_TRANSACCION_PROCESADOS', 'CPV_DEVUELA_ENTREGA',
+    'CREDENCIALES_INCONSISTENTES', 'CREDENCIALES_TOTALES_EN_SIIRFE_DISPONIBLES_PARA_ENTREGA',
+    'CREDENCIAL_POR_CANJE', 'TOTAL_DE_CREDENCIALES_ENTREGADAS', 'TOTAL_DE_CREDENCIALES_SOLICITADAS'
 ];
 
 function obtenerIndiceOrden(k) { 
-    let idx = ordenDeseado.indexOf(k.toUpperCase().trim()); 
+    let idx = ordenDeseado.indexOf(canonizarCampo(k)); 
     return idx !== -1 ? idx : 9999; 
 }
 
 function obtenerTodasLasColumnas() {
-    let colSet = new Set(ordenDeseado.map(c => c.toUpperCase().trim()).filter(Boolean));
+    let colSet = new Set(ordenDeseado.map(c => canonizarCampo(c)).filter(Boolean));
     datosGlobalesBd.forEach(i => {
         if (!i || typeof i !== 'object') return;
         Object.keys(i).forEach(k => {
-            const limpia = String(k || '').toUpperCase().trim();
-            if (limpia && limpia !== 'UNDEFINED' && limpia !== 'REPOSISION_REIMPRESIONES') {
-                colSet.add(limpia);
+            const canon = canonizarCampo(k);
+            if (canon) {
+                colSet.add(canon);
             }
         });
     });
     return Array.from(colSet).sort((a, b) => obtenerIndiceOrden(a) - obtenerIndiceOrden(b));
+}
+
+function leerValorCanonico(registro, campoCanonico) {
+    let val = getProp(registro, campoCanonico);
+    if (val !== '' && val !== undefined && val !== null) return val;
+
+    for (const [alias, destino] of Object.entries(ALIAS_CAMPO_UNICO)) {
+        if (destino === campoCanonico) {
+            const vAlias = getProp(registro, alias);
+            if (vAlias !== '' && vAlias !== undefined && vAlias !== null) return vAlias;
+        }
+    }
+    return '';
 }
 
 database.ref('bdtotales').on('value', (snap) => {
@@ -218,7 +252,7 @@ function dibujarTabla(arr) {
         htmlB += `<tr><td class="text-center align-middle" style="white-space:nowrap;"><button class="btn btn-sm btn-warning py-0 px-1 me-1" onclick="editarRegistro('${idMacFila}')"><i class="bi bi-pencil-square"></i></button><button class="btn btn-sm btn-danger py-0 px-1" onclick="borrarRegistro('${idMacFila}')"><i class="bi bi-trash"></i></button></td>`;
         
         columnas.forEach(col => {
-            let val = getProp(fila, col);
+            let val = leerValorCanonico(fila, col);
             if (val === undefined || val === null) val = '';
             if(typeof val === 'string' && val.includes('T00:00:00')) val = val.split('T')[0];
             htmlB += `<td>${val}</td>`;
@@ -337,7 +371,7 @@ window.editarRegistro = function(id) {
     let columnas = obtenerTodasLasColumnas();
 
     columnas.forEach(col => {
-        let valorValido = getProp(registroOriginal, col);
+        let valorValido = leerValorCanonico(registroOriginal, col);
         let esLectura = (col === 'IDMAC'); 
 
         let divCol = document.createElement('div');
