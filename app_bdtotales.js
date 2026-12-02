@@ -1,4 +1,4 @@
-const VERSION_BD_TOTALES = "1.1";
+const VERSION_BD_TOTALES = "1.1.1";
 
 const firebaseConfig = { 
     apiKey: "AIzaSyAE81KpvWVRKAc3l1mop6EEgCCeExq5wlo", 
@@ -54,6 +54,7 @@ function getProp(obj, key) {
 
 // Mapeo de variantes/duplicados a una clave única para el cuestionario y tabla
 const ALIAS_CAMPO_UNICO = {
+    'CPV_DEVUELA_ENTREGA': 'CPV_DEVUELTA_ENTREGA',
     'REPOSICION_IMPRESIONES': 'REPOSICION_REIMPRESIONES',
     'REPOSISION_REIMPRESIONES': 'REPOSICION_REIMPRESIONES',
     'DUPLICADO': 'DUPLICADOS',
@@ -75,6 +76,18 @@ function normalizarRegistroTotales(item) {
     if (!item || typeof item !== 'object') return item;
     const copia = { ...item };
     delete copia.undefined;
+
+    // Rescatar cualquier valor en CPV_DEVUELA_ENTREGA hacia CPV_DEVUELTA_ENTREGA y eliminar la mal escrita
+    const cpvMal = getProp(copia, 'CPV_DEVUELA_ENTREGA');
+    const cpvBien = getProp(copia, 'CPV_DEVUELTA_ENTREGA');
+    if ((cpvBien === '' || cpvBien === undefined || cpvBien === null) && cpvMal !== '' && cpvMal !== undefined && cpvMal !== null) {
+        copia.CPV_DEVUELTA_ENTREGA = cpvMal;
+    }
+    Object.keys(copia).forEach(k => {
+        if (String(k || '').toUpperCase().trim() === 'CPV_DEVUELA_ENTREGA') {
+            delete copia[k];
+        }
+    });
 
     const repo = aNum(getProp(copia, 'REPOSICION'));
     const reimp = aNum(getProp(copia, 'REIMPRESION'));
@@ -110,7 +123,7 @@ function generarIdMac(remesa, modulo) {
     return `${modDigits}${numPart}${suffix}`;
 }
 
-// Lista ordenada sin duplicados
+// Lista ordenada sin duplicados ni columnas mal escritas
 const ordenDeseado = [
     'IDMAC', 'REMESA', 'DTTO', 'MODULO',
     'INICIAL', 'FINAL', 'TOTAL_DE_FOLIOS', 'NO_UTILIZADOS',
@@ -138,7 +151,7 @@ const ordenDeseado = [
     'DIA', 'FECHA', 'HORAS_TRABAJADAS', 'SEDES', 'RETIRADA_POR_REIMPRESION',
     'NUMERO_DE_ARCHIVOS_DE_TRANSACCION_ACEPTADOS', 'NUMERO_DE_FICHAS_REQUISITADAS',
     'NUMERO_DE_TRAMITES_APLICADOS',
-    'TOTAL_DE_ARCHIVOS_DE_TRANSACCION_PROCESADOS', 'CPV_DEVUELA_ENTREGA',
+    'TOTAL_DE_ARCHIVOS_DE_TRANSACCION_PROCESADOS', 'CPV_DEVUELTA_ENTREGA',
     'CREDENCIALES_INCONSISTENTES', 'CREDENCIALES_TOTALES_EN_SIIRFE_DISPONIBLES_PARA_ENTREGA',
     'CREDENCIAL_POR_CANJE', 'TOTAL_DE_CREDENCIALES_ENTREGADAS', 'TOTAL_DE_CREDENCIALES_SOLICITADAS'
 ];
@@ -281,7 +294,7 @@ function dibujarTabla(arr) {
     let htmlB = '';
     arr.forEach(fila => {
         let idMacFila = getProp(fila, 'IDMAC') || generarIdMac(getProp(fila, 'REMESA'), getProp(fila, 'MODULO'));
-        htmlB += `<tr><td class="text-center align-middle" style="white-space:nowrap;"><button class="btn btn-sm btn-warning py-0 px-1 me-1" onclick="editarRegistro('${idMacFila}')"><i class="bi bi-pencil-square"></i></button><button class="btn btn-sm btn-danger py-0 px-1" onclick="borrarRegistro('${idMacFila}')"><i class="bi bi-trash"></i></button></td>`;
+        htmlB += `<tr><td class="text-center align-middle" style="white:nowrap;"><button class="btn btn-sm btn-warning py-0 px-1 me-1" onclick="editarRegistro('${idMacFila}')"><i class="bi bi-pencil-square"></i></button><button class="btn btn-sm btn-danger py-0 px-1" onclick="borrarRegistro('${idMacFila}')"><i class="bi bi-trash"></i></button></td>`;
         
         columnas.forEach(col => {
             let val = leerValorCanonico(fila, col);
