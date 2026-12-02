@@ -1,3 +1,5 @@
+const VERSION_BD_TOTALES = "1.1";
+
 const firebaseConfig = { 
     apiKey: "AIzaSyAE81KpvWVRKAc3l1mop6EEgCCeExq5wlo", 
     authDomain: "cifrasmac.firebaseapp.com", 
@@ -13,6 +15,17 @@ let datosEnPantalla = [];
 let columnaOrdenActual = 'REMESA'; 
 let ordenAscendente = false; 
 let idmacEdicionActual = null;
+
+function actualizarVersionPiePagina() {
+    const elVersion = document.getElementById("versionPiePagina") || document.querySelector("[data-version-bdtotales]");
+    if (elVersion) {
+        elVersion.innerText = `v${VERSION_BD_TOTALES}`;
+    }
+    const footer = document.querySelector("footer");
+    if (footer && !elVersion && !footer.innerText.includes(VERSION_BD_TOTALES)) {
+        footer.innerHTML += ` <span class="badge bg-secondary ms-1">v${VERSION_BD_TOTALES}</span>`;
+    }
+}
 
 database.ref(".info/connected").on("value", (snap) => {
     let sem = document.getElementById("semaforoConexion");
@@ -52,6 +65,10 @@ function canonizarCampo(k) {
     const limpia = String(k || '').toUpperCase().trim();
     if (!limpia || limpia === 'UNDEFINED') return '';
     return ALIAS_CAMPO_UNICO[limpia] || limpia;
+}
+
+function huellaVisualCampo(col) {
+    return canonizarCampo(col).replace(/[^A-Z0-9]/g, '');
 }
 
 function normalizarRegistroTotales(item) {
@@ -120,7 +137,7 @@ const ordenDeseado = [
     'ANEXAS_A_SOLICITUD', 'OTRAS_BAJAS', 'TOTAL_DE_ANEXOS_POR_RECHAZO',
     'DIA', 'FECHA', 'HORAS_TRABAJADAS', 'SEDES', 'RETIRADA_POR_REIMPRESION',
     'NUMERO_DE_ARCHIVOS_DE_TRANSACCION_ACEPTADOS', 'NUMERO_DE_FICHAS_REQUISITADAS',
-    'NUMERO_DE_TRAMITES_APLICADOS', 'TOTAL_DE_ANEXOS_POR_RECHAZO',
+    'NUMERO_DE_TRAMITES_APLICADOS',
     'TOTAL_DE_ARCHIVOS_DE_TRANSACCION_PROCESADOS', 'CPV_DEVUELA_ENTREGA',
     'CREDENCIALES_INCONSISTENTES', 'CREDENCIALES_TOTALES_EN_SIIRFE_DISPONIBLES_PARA_ENTREGA',
     'CREDENCIAL_POR_CANJE', 'TOTAL_DE_CREDENCIALES_ENTREGADAS', 'TOTAL_DE_CREDENCIALES_SOLICITADAS'
@@ -142,7 +159,20 @@ function obtenerTodasLasColumnas() {
             }
         });
     });
-    return Array.from(colSet).sort((a, b) => obtenerIndiceOrden(a) - obtenerIndiceOrden(b));
+
+    const ordenadas = Array.from(colSet).sort((a, b) => obtenerIndiceOrden(a) - obtenerIndiceOrden(b));
+    const huellasVistas = new Set();
+    const unicas = [];
+
+    ordenadas.forEach(col => {
+        const h = huellaVisualCampo(col);
+        if (!huellasVistas.has(h)) {
+            huellasVistas.add(h);
+            unicas.push(col);
+        }
+    });
+
+    return unicas;
 }
 
 function leerValorCanonico(registro, campoCanonico) {
@@ -166,6 +196,8 @@ database.ref('bdtotales').on('value', (snap) => {
 });
 
 document.addEventListener('DOMContentLoaded', () => {
+    actualizarVersionPiePagina();
+
     const b = document.getElementById('buscadorBdTotales');
     if(b) b.addEventListener('input', e => {
         let t = e.target.value.toLowerCase().trim();
@@ -366,6 +398,7 @@ window.editarRegistro = function(id) {
 
     idmacEdicionActual = id;
     const contenedor = document.getElementById('contenedorInputsEdicion');
+    if (!contenedor) return;
     contenedor.innerHTML = '';
 
     let columnas = obtenerTodasLasColumnas();
@@ -427,6 +460,7 @@ window.guardarEdicionBdTotales = function() {
 
 window.abrirModalNuevoRegistro = function() {
     const contenedor = document.getElementById('contenedorInputsNuevo');
+    if (!contenedor) return;
     contenedor.innerHTML = '';
 
     let columnas = obtenerTodasLasColumnas();
