@@ -1,10 +1,10 @@
 // ==========================================
-// LÓGICA REPORTE J.O.S.A. (NORMALIZACIÓN DE FECHAS, DÍA SEMANA, SEMANAL Y TOTALES)
+// LÓGICA REPORTE J.O.S.A. (REMESAS INICIAL-FINAL, SEMANAL, DIARIO Y DÍA SEMANA)
 // ==========================================
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js";
 import { getDatabase, ref, get, onValue } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-database.js";
 
-export const VERSION_JOSA = "1.1.3";
+export const VERSION_JOSA = "1.1.4";
 
 const firebaseConfig = { 
     apiKey: "AIzaSyAE81KpvWVRKAc3l1mop6EEgCCeExq5wlo", 
@@ -91,7 +91,6 @@ function normalizarObjeto(item) {
     return limpio;
 }
 
-// Función robusta para unificar cualquier formato de fecha a YYYY-MM-DD
 function estandarizarFecha(fechaStr) {
     if (!fechaStr) return "";
     let limpio = String(fechaStr).trim().substring(0, 10);
@@ -126,7 +125,6 @@ function obtenerDiaSemana(fechaIso) {
     return dias[fechaObj.getUTCDay()];
 }
 
-// Clave de semana iniciando en Lunes (YYYY-MM-DD del lunes de esa semana)
 function obtenerClaveSemanaLunes(fechaIso) {
     const f = estandarizarFecha(fechaIso);
     const partes = f.split('-');
@@ -136,7 +134,7 @@ function obtenerClaveSemanaLunes(fechaIso) {
     const dia = parseInt(partes[2], 10);
     const d = new Date(Date.UTC(anio, mes, dia));
     if (isNaN(d.getTime())) return "Sin fecha";
-    const diaSemana = d.getUTCDay(); // 0=Dom, 1=Lun...
+    const diaSemana = d.getUTCDay();
     const diffLunes = diaSemana === 0 ? -6 : 1 - diaSemana;
     d.setUTCDate(d.getUTCDate() + diffLunes);
     const y = d.getUTCFullYear();
@@ -183,7 +181,7 @@ function cargarDatosJosa() {
             bdTotalesGlobal = [];
         }
 
-        console.log("✅ Datos cargados. bd_madre:", bdMadreGlobal.length, "| bdtotales:", bdTotalesGlobal.length);
+        console.log(`✅ Datos cargados. bd_madre: ${bdMadreGlobal.length} | bdtotales: ${bdTotalesGlobal.length} (v${VERSION_JOSA})`);
         inicializarEventosFechas();
     }).catch(err => console.error("❌ Error al cargar datos JOSA:", err));
 }
@@ -195,25 +193,39 @@ function inicializarEventosFechas() {
     if (inputInicio && inputFin) {
         inputInicio.addEventListener('change', procesarFiltroJosa);
         inputFin.addEventListener('change', procesarFiltroJosa);
+        if (inputInicio.value && inputFin.value) {
+            procesarFiltroJosa();
+        }
     }
 }
 
-function buscarRemesaPorFecha(fechaBuscada) {
-    if (!fechaBuscada) return "--";
+function obtenerRemesasDeFecha(fechaBuscada) {
+    if (!fechaBuscada) return [];
     const fBusq = estandarizarFecha(fechaBuscada);
     const coincidencias = bdMadreGlobal.filter(reg => {
         const fReg = obtenerFechaRegistro(reg);
         return fReg === fBusq && reg['REMESA'] !== undefined && String(reg['REMESA']).trim() !== "";
     });
-
-    if (coincidencias.length === 0) return "No asignada";
-
-    const remesas = [...new Set(coincidencias.map(r => String(r['REMESA']).trim()))];
-    return remesas.join(", ");
+    return [...new Set(coincidencias.map(r => String(r['REMESA']).trim()))];
 }
 
-function obtenerTotalesEnRango(fechaInicio, fechaFin, registrosMadreRango) {
-    // Pares MODULO|REMESA presentes en bd_madre dentro del rango de fechas
+function buscarRemesaPorFecha(fechaBuscada) {
+    if (!fechaBuscada) return "--";
+    const remesas = obtenerRemesasDeFecha(fechaBuscada);
+    return remesas.length > 0 ? remesas.join(", ") : "No asignada";
+}
+
+function remesaDentroDeRango(remesaVal, remIniNum, remFinNum) {
+    if (remIniNum === null || remFinNum === null) return false;
+    const minR = Math.min(remIniNum, remFinNum);
+    const maxR = Math.max(remIniNum, remFinNum);
+    const match = String(remesaVal || '').match(/(\d+)/);
+    if (!match) return false;
+    const n = parseInt(match[1], 10);
+    return !isNaN(n) && n >= minR && n <= maxR;
+}
+
+function obtenerTotalesEnRango(fechaInicio, fechaFin, registrosMadreRango, remesasIni, remesasFin) {
     const paresEnMadre = new Set();
     const fechaPorParMadre = new Map();
 
@@ -232,6 +244,10 @@ function obtenerTotalesEnRango(fechaInicio, fechaFin, registrosMadreRango) {
         });
     });
 
+    const mIni = remesasIni.length > 0 ? parseInt((String(remesasIni[0]).match(/(\d+)/) || [])[1], 10) : NaN;
+    const mFin = remesasFin.length > 0 ? parseInt((String(remesasFin[remesasFin.length - 1]).match(/(\d+)/) || [])[1], 10) : NaN;
+    const tieneRangoRemesa = !isNaN(mIni) && !isNaN(mFin);
+
     return bdTotalesGlobal
         .filter(reg => {
             const rem = String(reg['REMESA'] || '').trim();
@@ -242,6 +258,8 @@ function obtenerTotalesEnRango(fechaInicio, fechaFin, registrosMadreRango) {
             if (!coincideModObj) return false;
 
             if (fTot && fTot >= fechaInicio && fTot <= fechaFin) return true;
+
+            if (tieneRangoRemesa && rem && remesaDentroDeRango(rem, mIni, mFin)) return true;
 
             for (const modObj of MODULOS_OBJETIVO) {
                 if (coincideModulo(modStr, modObj) && rem && paresEnMadre.has(`${modObj}__${rem}`)) {
@@ -267,13 +285,16 @@ function obtenerTotalesEnRango(fechaInicio, fechaFin, registrosMadreRango) {
 }
 
 function procesarFiltroJosa() {
-    const fechaInicioVal = document.getElementById('inputFechaInicio').value;
-    const fechaFinVal = document.getElementById('inputFechaFin').value;
+    const inputInicio = document.getElementById('inputFechaInicio');
+    const inputFin = document.getElementById('inputFechaFin');
     const badgeRemesaInicio = document.getElementById('badgeRemesaInicio');
     const badgeRemesaFin = document.getElementById('badgeRemesaFin');
 
-    const fechaInicio = estandarizarFecha(fechaInicioVal);
-    const fechaFin = estandarizarFecha(fechaFinVal);
+    const fechaInicio = estandarizarFecha(inputInicio ? inputInicio.value : "");
+    const fechaFin = estandarizarFecha(inputFin ? inputFin.value : "");
+
+    const remesasIni = fechaInicio ? obtenerRemesasDeFecha(fechaInicio) : [];
+    const remesasFin = fechaFin ? obtenerRemesasDeFecha(fechaFin) : [];
 
     if (badgeRemesaInicio) {
         badgeRemesaInicio.innerText = fechaInicio ? `Remesa: ${buscarRemesaPorFecha(fechaInicio)}` : "Remesa: --";
@@ -293,10 +314,16 @@ function procesarFiltroJosa() {
         return fReg >= fechaInicio && fReg <= fechaFin;
     });
 
-    const registrosTotalesRango = obtenerTotalesEnRango(fechaInicio, fechaFin, registrosMadreRango);
+    const registrosTotalesRango = obtenerTotalesEnRango(
+        fechaInicio,
+        fechaFin,
+        registrosMadreRango,
+        remesasIni,
+        remesasFin
+    );
 
-    renderTablaGeneral(registrosTotalesRango.length > 0 ? registrosTotalesRango : registrosMadreRango);
-    renderTablaModulos(registrosTotalesRango.length > 0 ? registrosTotalesRango : registrosMadreRango);
+    renderTablaGeneral(registrosMadreRango.length > 0 ? registrosMadreRango : registrosTotalesRango);
+    renderTablaModulos(registrosMadreRango.length > 0 ? registrosMadreRango : registrosTotalesRango);
     renderDesgloseTotalesRemesas(registrosTotalesRango);
     renderDesgloseSemanalTotales(registrosTotalesRango);
     renderDesgloseDiarioMadre(registrosMadreRango);
@@ -389,14 +416,14 @@ function renderTablaModulos(registros) {
     tbody.appendChild(trTotal);
 }
 
-// TABLA 3: Desglose de Remesas (bdtotales) por Módulo en el rango
+// TABLA 3: Desglose por Remesa (bdtotales) por Módulo
 function renderDesgloseTotalesRemesas(registrosTotales) {
-    const tbody = document.getElementById('tbodyJosaTotalesRemesas');
+    const tbody = document.getElementById('tbodyJosaTotalesRemesas') || document.getElementById('tbodyJosaDesglose');
     if (!tbody) return;
     tbody.innerHTML = "";
 
     if (!registrosTotales || registrosTotales.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="15" class="text-muted py-3">No hay remesas en bdtotales para el rango de fechas seleccionado.</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="15" class="text-muted py-3">No hay remesas en bdtotales para el rango seleccionado.</td></tr>`;
         return;
     }
 
@@ -411,7 +438,7 @@ function renderDesgloseTotalesRemesas(registrosTotales) {
 
         const trEnc = document.createElement('tr');
         trEnc.className = "table-secondary";
-        trEnc.innerHTML = `<td colspan="15" class="text-start fw-bold text-dark py-1"><i class="bi bi-archive-fill text-primary"></i> Módulo ${modNombre} — Remesas en bdtotales (${regsMod.length})</td>`;
+        trEnc.innerHTML = `<td colspan="15" class="text-start fw-bold text-dark py-1"><i class="bi bi-archive-fill text-primary"></i> Módulo ${modNombre} — Desglose por Remesa (${regsMod.length})</td>`;
         tbody.appendChild(trEnc);
 
         const subtotales = {};
@@ -459,7 +486,7 @@ function renderDesgloseTotalesRemesas(registrosTotales) {
         const tdSubLabel = document.createElement('td');
         tdSubLabel.colSpan = 3;
         tdSubLabel.className = "text-end";
-        tdSubLabel.innerText = `SUBTOTAL TOTALES MÓDULO ${modNombre}:`;
+        tdSubLabel.innerText = `SUBTOTAL REMESAS MÓDULO ${modNombre}:`;
         trSub.appendChild(tdSubLabel);
 
         COLUMNAS_CONCEPTO.forEach(col => {
@@ -483,7 +510,7 @@ function renderDesgloseSemanalTotales(registrosTotales) {
     tbody.innerHTML = "";
 
     if (!registrosTotales || registrosTotales.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="15" class="text-muted py-3">No hay datos semanales de bdtotales para el rango seleccionado.</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="15" class="text-muted py-3">No hay datos semanales para el rango seleccionado.</td></tr>`;
         return;
     }
 
@@ -517,7 +544,7 @@ function renderDesgloseSemanalTotales(registrosTotales) {
 
         const trEnc = document.createElement('tr');
         trEnc.className = "table-secondary";
-        trEnc.innerHTML = `<td colspan="15" class="text-start fw-bold text-dark py-1"><i class="bi bi-calendar-week text-primary"></i> Módulo ${modNombre} — Desglose Semanal (bdtotales)</td>`;
+        trEnc.innerHTML = `<td colspan="15" class="text-start fw-bold text-dark py-1"><i class="bi bi-calendar-week text-primary"></i> Módulo ${modNombre} — Desglose Semanal</td>`;
         tbody.appendChild(trEnc);
 
         const subMod = Object.fromEntries(COLUMNAS_CONCEPTO.map(c => [c, 0]));
@@ -581,7 +608,7 @@ function renderDesgloseDiarioMadre(registrosMadre) {
     tbody.innerHTML = "";
 
     if (!registrosMadre || registrosMadre.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="16" class="text-muted py-3">No hay registros diarios en bd_madre para el rango seleccionado.</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="16" class="text-muted py-3">No hay registros diarios para el rango seleccionado.</td></tr>`;
         return;
     }
 
@@ -601,7 +628,7 @@ function renderDesgloseDiarioMadre(registrosMadre) {
 
         const trEnc = document.createElement('tr');
         trEnc.className = "table-secondary";
-        trEnc.innerHTML = `<td colspan="16" class="text-start fw-bold text-dark py-1"><i class="bi bi-calendar-day text-primary"></i> Módulo ${modNombre} — Desglose Diario (bd_madre)</td>`;
+        trEnc.innerHTML = `<td colspan="16" class="text-start fw-bold text-dark py-1"><i class="bi bi-calendar-day text-primary"></i> Módulo ${modNombre} — Desglose Diario</td>`;
         tbody.appendChild(trEnc);
 
         const subMod = Object.fromEntries(COLUMNAS_CONCEPTO.map(c => [c, 0]));
