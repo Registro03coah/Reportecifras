@@ -135,14 +135,53 @@
             </div>
         </div>
 
+        <!-- TABLA 3: DESGLOSE POR MÓDULO Y REMESA -->
+        <div class="card shadow-sm mb-4">
+            <div class="card-header bg-white py-2 d-flex justify-content-between align-items-center">
+                <h6 class="mb-0 text-primary fw-bold"><i class="bi bi-list-ul"></i> Desglose de Remesas por Módulo (Fecha Inicio a Fecha Fin)</h6>
+                <button class="btn btn-sm fw-bold" style="background-color: #fd7e14; color: #1b396b;" onclick="copiarTablaExcel('tablaJosaDesglose')">📗 Copiar a Excel</button>
+            </div>
+            <div class="card-body p-0">
+                <div class="excel-container rounded">
+                    <table class="excel-table table table-hover" id="tablaJosaDesglose">
+                        <thead>
+                            <tr>
+                                <th>Módulo</th>
+                                <th>Remesa</th>
+                                <th>Fecha</th>
+                                <th>Inscripciones</th>
+                                <th>Corrección Datos Personales</th>
+                                <th>Cambio Domicilio</th>
+                                <th>Reposición Reimpresiones</th>
+                                <th>Corr Datos Dirección</th>
+                                <th>Reincorporación</th>
+                                <th>Reemplazo</th>
+                                <th>Total Trámites</th>
+                                <th>Entregadas</th>
+                                <th>Actualización</th>
+                                <th>Retiradas por Causa</th>
+                                <th>Cred Prod Canje por Nueva</th>
+                            </tr>
+                        </thead>
+                        <tbody id="tbodyJosaDesglose">
+                            <tr><td colspan="15" class="text-muted py-3">Seleccione un rango de fechas válido para ver el desglose por remesa.</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
     </div>
 
     <!-- PIE DE PÁGINA -->
     <footer class="text-center py-2 text-white shadow-sm" style="background-color: #1b396b; width: 100%;">
-        <small>&copy; 2026 Todos los derechos reservados. Desarrollado por <span class="text-info fw-bold">Carrivers Desing</span> para Módulos MAC.</small>
+        <small>
+            &copy; 2026 Todos los derechos reservados. Desarrollado por <span class="text-info fw-bold">Carrivers Desing</span> para Módulos MAC.
+            <span id="versionPieJosa" class="badge bg-secondary ms-1">v1.1.2</span>
+        </small>
     </footer>
 
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
-    <script type="module" src="josa.js"></script>
+    <script type="module" src="josa.js?v=1.1.2"></script>
 </body>
 </html>
