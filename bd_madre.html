@@ -50,7 +50,7 @@
             padding: 4px; border: 1px solid #ced4da;
         }
         .filtro-col {
-            min-width: 75px;
+            min-width: 85px;
             font-size: 10.5px;
             padding: 2px 5px;
         }
@@ -175,7 +175,7 @@
     <footer class="text-center py-2 mt-auto text-white shadow-sm" style="background-color: #1b396b; width: 100%;">
         <small>
             &copy; 2026 Todos los derechos reservados. Desarrollado por <span class="text-info fw-bold">Carrivers Desing</span> para Módulos MAC.
-            <span id="versionPieBdMadre" class="badge bg-secondary ms-1">v1.1.3</span>
+            <span id="versionPieBdMadre" class="badge bg-secondary ms-1">v1.1.5</span>
         </small>
     </footer>
 
@@ -231,13 +231,23 @@
             const cleanKey = getClaveLimpia(nombreColumna);
             if (item[cleanKey] !== undefined && item[cleanKey] !== null) return item[cleanKey];
             if (item[nombreColumna] !== undefined && item[nombreColumna] !== null) return item[nombreColumna];
+
+            const foundKey = Object.keys(item).find(k => getClaveLimpia(k) === cleanKey);
+            if (foundKey && item[foundKey] !== undefined && item[foundKey] !== null) return item[foundKey];
+
             return '';
+        }
+
+        function esCeldaVacia(rawVal) {
+            if (rawVal === undefined || rawVal === null) return true;
+            const s = String(rawVal).trim().toLowerCase();
+            return s === '' || s === 'null' || s === 'undefined';
         }
 
         function obtenerCampo(reg, nombres) {
             for (const n of nombres) {
                 const v = obtenerValorColumna(reg, n);
-                if (v !== undefined && v !== null && String(v).trim() !== '') {
+                if (!esCeldaVacia(v)) {
                     return String(v).trim();
                 }
             }
@@ -290,8 +300,19 @@
                     return Object.entries(filtrosActivos).every(([colKey, filtroTexto]) => {
                         const txt = String(filtroTexto || '').trim().toLowerCase();
                         if (!txt) return true;
-                        const valCelda = String(obtenerValorColumna(item, colKey) ?? '').toLowerCase();
-                        return valCelda.includes(txt);
+
+                        const rawVal = obtenerValorColumna(item, colKey);
+                        const vacia = esCeldaVacia(rawVal);
+
+                        if (txt === 'vacio' || txt === 'vacios' || txt === 'sin dato' || txt === 'null') {
+                            return vacia;
+                        }
+                        if (txt === '!vacio' || txt === 'novacio' || txt === 'no vacio' || txt === 'con dato' || txt === '!null') {
+                            return !vacia;
+                        }
+
+                        const strVal = vacia ? '' : String(rawVal).trim().toLowerCase();
+                        return strVal.includes(txt);
                     });
                 });
                 registrosMostradosActualmente = acomodarOriginal(filtrados);
@@ -357,7 +378,7 @@
             NOMBRES_ESTANDAR_BD.forEach(k => {
                 const valorPrevio = filtrosActivos[k] || '';
                 trF += `<th>
-                    <input type="text" class="form-control form-control-sm filtro-col" data-col="${k}" value="${valorPrevio}" placeholder="Filtrar..." oninput="actualizarFiltroColumna(this)">
+                    <input type="text" class="form-control form-control-sm filtro-col" data-col="${k}" value="${valorPrevio}" placeholder="Filtrar o 'vacio'..." oninput="actualizarFiltroColumna(this)">
                 </th>`;
             });
             trF += '</tr>';
