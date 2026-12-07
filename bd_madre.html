@@ -41,9 +41,18 @@
         .header-banner { background: linear-gradient(135deg, #1b396b, #0dcaf0); color: white; padding: 20px 0; border-bottom: 5px solid #055160; margin-bottom: 20px; }
         .excel-container { width: 100%; max-height: 65vh; overflow: auto; border: 1px solid #ced4da; background: white; border-radius: 6px; }
         .excel-table { margin-bottom: 0; table-layout: auto; }
-        .excel-table thead th { 
-            position: sticky; top: 0; z-index: 3; font-size: 11px; font-weight: 700; background-color: #1b396b !important; 
+        .excel-table thead tr:first-child th { 
+            position: sticky; top: 0; z-index: 4; font-size: 11px; font-weight: 700; background-color: #1b396b !important; 
             color: white !important; text-align: center; vertical-align: middle; padding: 8px 6px; white-space: normal;
+        }
+        .excel-table thead tr.fila-filtros th {
+            position: sticky; top: 34px; z-index: 3; background-color: #e9ecef !important;
+            padding: 4px; border: 1px solid #ced4da;
+        }
+        .filtro-col {
+            min-width: 75px;
+            font-size: 10.5px;
+            padding: 2px 5px;
         }
         .excel-table td { padding: 6px 8px; border: 1px solid #ccc; text-align: center; vertical-align: middle; font-size: 11px; white-space: nowrap; }
         tr.fila-seleccionada td { background-color: #fff3cd !important; }
@@ -95,7 +104,8 @@
     <div class="container-fluid px-4 flex-grow-1">
         <div class="alert alert-info shadow-sm d-flex flex-wrap justify-content-between align-items-center gap-2">
             <div>
-                <strong>BD Madre:</strong> Muestra todos los registros diarios ordenados por Remesa (mayor a menor) y por Módulo (050351, 050353, 050354).
+                <strong>BD Madre:</strong> Muestra los registros ordenados por Remesa (mayor a menor) y por Módulo (050351, 050353, 050354).
+                <span class="badge bg-primary ms-2" id="badgeRegistrosVisibles">0 registros</span>
             </div>
             <div class="d-flex flex-wrap align-items-center gap-2">
                 <button class="btn btn-sm btn-success fw-bold text-white" style="background-color: #198754;" onclick="exportarBDMadreExcel()"><i class="bi bi-file-earmark-excel-fill"></i> Descargar Excel</button>
@@ -108,7 +118,7 @@
             </div>
         </div>
 
-        <!-- BARRA DE SELECCIÓN MÚLTIPLE -->
+        <!-- BARRA DE SELECCIÓN MÚLTIPLE Y FILTROS -->
         <div class="card shadow-sm mb-2 border-warning">
             <div class="card-body py-2 px-3 bg-white d-flex flex-wrap justify-content-between align-items-center gap-2">
                 <div class="d-flex flex-wrap align-items-center gap-2">
@@ -118,6 +128,9 @@
                     </button>
                     <button type="button" class="btn btn-sm btn-outline-secondary fw-bold" onclick="limpiarSeleccion()">
                         <i class="bi bi-x-square"></i> Limpiar selección
+                    </button>
+                    <button type="button" class="btn btn-sm btn-outline-dark fw-bold" onclick="limpiarTodosFiltros()">
+                        <i class="bi bi-arrow-counterclockwise"></i> Limpiar filtros (Acomodo original)
                     </button>
                 </div>
                 <div>
@@ -162,7 +175,7 @@
     <footer class="text-center py-2 mt-auto text-white shadow-sm" style="background-color: #1b396b; width: 100%;">
         <small>
             &copy; 2026 Todos los derechos reservados. Desarrollado por <span class="text-info fw-bold">Carrivers Desing</span> para Módulos MAC.
-            <span id="versionPieBdMadre" class="badge bg-secondary ms-1">v1.1.2</span>
+            <span id="versionPieBdMadre" class="badge bg-secondary ms-1">v1.1.3</span>
         </small>
     </footer>
 
@@ -213,15 +226,19 @@
                 .trim();
         }
 
+        function obtenerValorColumna(item, nombreColumna) {
+            if (!item || typeof item !== 'object') return '';
+            const cleanKey = getClaveLimpia(nombreColumna);
+            if (item[cleanKey] !== undefined && item[cleanKey] !== null) return item[cleanKey];
+            if (item[nombreColumna] !== undefined && item[nombreColumna] !== null) return item[nombreColumna];
+            return '';
+        }
+
         function obtenerCampo(reg, nombres) {
-            if (!reg || typeof reg !== 'object') return '';
             for (const n of nombres) {
-                const clean = getClaveLimpia(n);
-                if (reg[clean] !== undefined && reg[clean] !== null && String(reg[clean]).trim() !== '') {
-                    return String(reg[clean]).trim();
-                }
-                if (reg[n] !== undefined && reg[n] !== null && String(reg[n]).trim() !== '') {
-                    return String(reg[n]).trim();
+                const v = obtenerValorColumna(reg, n);
+                if (v !== undefined && v !== null && String(v).trim() !== '') {
+                    return String(v).trim();
                 }
             }
             return '';
@@ -240,8 +257,127 @@
         }
 
         let bdMadreDataGlobal = null;
-        let registrosOrdenadosConKey = [];
+        let registrosOrdenadosOriginales = [];
+        let registrosMostradosActualmente = [];
         let keysSeleccionadas = new Set();
+        let filtrosActivos = {};
+
+        function acomodarOriginal(lista) {
+            return [...lista].sort((a, b) => {
+                let remA = String(a.item.REMESA || '').trim();
+                let remB = String(b.item.REMESA || '').trim();
+                if (remA !== remB) {
+                    return remB.localeCompare(remA, undefined, { numeric: true });
+                }
+                let modA = String(a.item.MODULO || '').trim();
+                let modB = String(b.item.MODULO || '').trim();
+                return modA.localeCompare(modB);
+            });
+        }
+
+        function hayFiltrosActivos() {
+            return Object.values(filtrosActivos).some(v => String(v || '').trim() !== '');
+        }
+
+        function aplicarFiltrosYAcomodo() {
+            const tbody = document.getElementById('cuerpoBdMadre');
+            if (!tbody) return;
+
+            if (!hayFiltrosActivos()) {
+                registrosMostradosActualmente = acomodarOriginal(registrosOrdenadosOriginales);
+            } else {
+                const filtrados = registrosOrdenadosOriginales.filter(({ item }) => {
+                    return Object.entries(filtrosActivos).every(([colKey, filtroTexto]) => {
+                        const txt = String(filtroTexto || '').trim().toLowerCase();
+                        if (!txt) return true;
+                        const valCelda = String(obtenerValorColumna(item, colKey) ?? '').toLowerCase();
+                        return valCelda.includes(txt);
+                    });
+                });
+                registrosMostradosActualmente = acomodarOriginal(filtrados);
+            }
+
+            const badge = document.getElementById('badgeRegistrosVisibles');
+            if (badge) {
+                badge.innerText = `${registrosMostradosActualmente.length} de ${registrosOrdenadosOriginales.length} registros`;
+            }
+
+            if (registrosMostradosActualmente.length === 0) {
+                tbody.innerHTML = '<tr><td colspan="100%" class="text-center py-4 text-muted">No hay registros que coincidan con los filtros aplicados.</td></tr>';
+                actualizarBarraSeleccion();
+                return;
+            }
+
+            let htmlB = '';
+            registrosMostradosActualmente.forEach(({ fbKey, item }) => {
+                const estaMarcada = keysSeleccionadas.has(fbKey);
+                htmlB += `<tr class="${estaMarcada ? 'fila-seleccionada' : ''}">`;
+                htmlB += `<td class="text-center">
+                            <input type="checkbox" class="chk-fila-madre" data-fbkey="${fbKey}" ${estaMarcada ? 'checked' : ''} onchange="toggleSeleccionFila(this, '${fbKey}')">
+                          </td>`;
+                htmlB += `<td class="d-flex gap-1 justify-content-center">
+                            <button class="btn btn-warning btn-sm py-0 px-1" onclick="abrirModalEditarBdMadre('${fbKey}')" title="Editar registro"><i class="bi bi-pencil"></i></button>
+                            <button class="btn btn-danger btn-sm py-0 px-1" onclick="eliminarRegistroBdMadre('${fbKey}')" title="Eliminar registro"><i class="bi bi-trash"></i></button>
+                          </td>`;
+                
+                NOMBRES_ESTANDAR_BD.forEach(k => {
+                    const val = obtenerValorColumna(item, k);
+                    htmlB += `<td>${val}</td>`;
+                });
+                htmlB += '</tr>';
+            });
+            tbody.innerHTML = htmlB;
+            actualizarBarraSeleccion();
+        }
+
+        function construirCabeceraYFiltros() {
+            const thead = document.getElementById('cabeceraBdMadre');
+            if (!thead) return;
+
+            let trH = `<tr>
+                <th style="background-color: #1b396b; color: white; position: sticky; top: 0; z-index: 4; text-align: center; vertical-align: middle;">
+                    <input type="checkbox" id="chkSeleccionarTodos" title="Seleccionar todos" onchange="toggleSeleccionarTodos(this)">
+                </th>
+                <th style="background-color: #1b396b; color: white; position: sticky; top: 0; z-index: 4; text-align: center; vertical-align: middle;">ACCIONES</th>`;
+
+            NOMBRES_ESTANDAR_BD.forEach(k => {
+                let visual = k.replace(/_/g, ' ').toUpperCase();
+                trH += `<th>${visual}</th>`;
+            });
+            trH += '</tr>';
+
+            let trF = `<tr class="fila-filtros">
+                <th></th>
+                <th>
+                    <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-1" onclick="limpiarTodosFiltros()" title="Limpiar filtros">
+                        <i class="bi bi-x-lg"></i>
+                    </button>
+                </th>`;
+
+            NOMBRES_ESTANDAR_BD.forEach(k => {
+                const valorPrevio = filtrosActivos[k] || '';
+                trF += `<th>
+                    <input type="text" class="form-control form-control-sm filtro-col" data-col="${k}" value="${valorPrevio}" placeholder="Filtrar..." oninput="actualizarFiltroColumna(this)">
+                </th>`;
+            });
+            trF += '</tr>';
+
+            thead.innerHTML = trH + trF;
+        }
+
+        window.actualizarFiltroColumna = function(inputEl) {
+            const col = inputEl.getAttribute('data-col');
+            filtrosActivos[col] = inputEl.value;
+            aplicarFiltrosYAcomodo();
+        };
+
+        window.limpiarTodosFiltros = function() {
+            filtrosActivos = {};
+            document.querySelectorAll('.filtro-col').forEach(inp => {
+                inp.value = '';
+            });
+            aplicarFiltrosYAcomodo();
+        };
 
         function actualizarBarraSeleccion() {
             const checks = document.querySelectorAll('.chk-fila-madre');
@@ -299,12 +435,12 @@
             actualizarBarraSeleccion();
         };
 
-        // Marca los registros duplicados usando IDMAC (o MODULO + REMESA + DIA + FECHA como respaldo)
         window.marcarRepetidosModuloRemesaDia = function() {
             keysSeleccionadas.clear();
             const vistos = new Map();
 
-            registrosOrdenadosConKey.forEach(({ fbKey, item }) => {
+            const baseAnalisis = registrosMostradosActualmente.length > 0 ? registrosMostradosActualmente : registrosOrdenadosOriginales;
+            baseAnalisis.forEach(({ fbKey, item }) => {
                 const claveGrupo = obtenerClaveUnicaRegistro(item);
                 if (!claveGrupo) return;
 
@@ -365,16 +501,17 @@
         database.ref('bd_madre').on('value', (snapshot) => {
             bdMadreDataGlobal = snapshot.val();
             const data = bdMadreDataGlobal;
-            const thead = document.getElementById('cabeceraBdMadre');
             const tbody = document.getElementById('cuerpoBdMadre');
-            if(!thead || !tbody) return;
+            if (!tbody) return;
 
-            thead.innerHTML = '';
-            tbody.innerHTML = '';
-            registrosOrdenadosConKey = [];
+            construirCabeceraYFiltros();
+            registrosOrdenadosOriginales = [];
 
             if (!data) {
+                registrosMostradosActualmente = [];
                 tbody.innerHTML = '<tr><td colspan="100%" class="text-center py-4 text-muted">No hay registros en la BD Madre.</td></tr>';
+                const badge = document.getElementById('badgeRegistrosVisibles');
+                if (badge) badge.innerText = "0 registros";
                 actualizarBarraSeleccion();
                 return;
             }
@@ -382,76 +519,28 @@
             if (Array.isArray(data)) {
                 data.forEach((item, idx) => {
                     if (item !== null && item !== undefined) {
-                        registrosOrdenadosConKey.push({ fbKey: String(idx), item });
+                        registrosOrdenadosOriginales.push({ fbKey: String(idx), item });
                     }
                 });
             } else {
                 Object.entries(data).forEach(([fbKey, item]) => {
                     if (item !== null && item !== undefined) {
-                        registrosOrdenadosConKey.push({ fbKey, item });
+                        registrosOrdenadosOriginales.push({ fbKey, item });
                     }
                 });
             }
 
-            if (registrosOrdenadosConKey.length === 0) {
-                tbody.innerHTML = '<tr><td colspan="100%" class="text-center py-4 text-muted">No hay registros en la BD Madre.</td></tr>';
-                actualizarBarraSeleccion();
-                return;
-            }
-
-            registrosOrdenadosConKey.sort((a, b) => {
-                let remA = String(a.item.REMESA || '').trim();
-                let remB = String(b.item.REMESA || '').trim();
-                if (remA !== remB) {
-                    return remB.localeCompare(remA, undefined, { numeric: true });
-                }
-                let modA = String(a.item.MODULO || '').trim();
-                let modB = String(b.item.MODULO || '').trim();
-                return modA.localeCompare(modB);
-            });
-
-            const keysActuales = new Set(registrosOrdenadosConKey.map(r => r.fbKey));
+            const keysActuales = new Set(registrosOrdenadosOriginales.map(r => r.fbKey));
             [...keysSeleccionadas].forEach(k => {
                 if (!keysActuales.has(k)) keysSeleccionadas.delete(k);
             });
 
-            let trH = `<tr>
-                <th style="background-color: #1b396b; color: white; position: sticky; top: 0; z-index: 4; text-align: center; vertical-align: middle;">
-                    <input type="checkbox" id="chkSeleccionarTodos" title="Seleccionar todos" onchange="toggleSeleccionarTodos(this)">
-                </th>
-                <th style="background-color: #1b396b; color: white; position: sticky; top: 0; z-index: 4; text-align: center; vertical-align: middle;">ACCIONES</th>`;
-            NOMBRES_ESTANDAR_BD.forEach(k => {
-                let visual = k.replace(/_/g, ' ').toUpperCase();
-                trH += `<th>${visual}</th>`;
-            });
-            trH += '</tr>';
-            thead.innerHTML = trH;
-
-            let htmlB = '';
-            registrosOrdenadosConKey.forEach(({ fbKey, item }) => {
-                const estaMarcada = keysSeleccionadas.has(fbKey);
-                htmlB += `<tr class="${estaMarcada ? 'fila-seleccionada' : ''}">`;
-                htmlB += `<td class="text-center">
-                            <input type="checkbox" class="chk-fila-madre" data-fbkey="${fbKey}" ${estaMarcada ? 'checked' : ''} onchange="toggleSeleccionFila(this, '${fbKey}')">
-                          </td>`;
-                htmlB += `<td class="d-flex gap-1 justify-content-center">
-                            <button class="btn btn-warning btn-sm py-0 px-1" onclick="abrirModalEditarBdMadre('${fbKey}')" title="Editar registro"><i class="bi bi-pencil"></i></button>
-                            <button class="btn btn-danger btn-sm py-0 px-1" onclick="eliminarRegistroBdMadre('${fbKey}')" title="Eliminar registro"><i class="bi bi-trash"></i></button>
-                          </td>`;
-                
-                NOMBRES_ESTANDAR_BD.forEach(k => {
-                    let cleanKey = getClaveLimpia(k);
-                    let val = item[cleanKey] !== undefined && item[cleanKey] !== null ? item[cleanKey] : (item[k] !== undefined ? item[k] : '');
-                    htmlB += `<td>${val}</td>`;
-                });
-                htmlB += '</tr>';
-            });
-            tbody.innerHTML = htmlB;
-            actualizarBarraSeleccion();
+            aplicarFiltrosYAcomodo();
         });
 
         window.exportarBDMadreExcel = function() {
-            if (!registrosOrdenadosConKey || registrosOrdenadosConKey.length === 0) {
+            const listaExportar = registrosMostradosActualmente.length > 0 ? registrosMostradosActualmente : registrosOrdenadosOriginales;
+            if (!listaExportar || listaExportar.length === 0) {
                 alert("No hay datos disponibles en la BD Principal para exportar.");
                 return;
             }
@@ -465,11 +554,10 @@
             });
             htmlTabla += '</tr></thead><tbody>';
 
-            registrosOrdenadosConKey.forEach(({ item }) => {
+            listaExportar.forEach(({ item }) => {
                 htmlTabla += '<tr>';
                 NOMBRES_ESTANDAR_BD.forEach(k => {
-                    let cleanKey = getClaveLimpia(k);
-                    let val = item[cleanKey] !== undefined && item[cleanKey] !== null ? item[cleanKey] : (item[k] !== undefined ? item[k] : '');
+                    const val = obtenerValorColumna(item, k);
                     htmlTabla += `<td>${val}</td>`;
                 });
                 htmlTabla += '</tr>';
@@ -489,7 +577,7 @@
         };
 
         window.abrirModalEditarBdMadre = function(fbKey) {
-            const encontrado = registrosOrdenadosConKey.find(r => String(r.fbKey) === String(fbKey));
+            const encontrado = registrosOrdenadosOriginales.find(r => String(r.fbKey) === String(fbKey));
             if (!encontrado) return;
 
             const registro = encontrado.item;
@@ -516,7 +604,7 @@
 
         window.guardarCambiosRegistroBD = function() {
             const fbKey = document.getElementById('editFirebaseKey').value;
-            const encontrado = registrosOrdenadosConKey.find(r => String(r.fbKey) === String(fbKey));
+            const encontrado = registrosOrdenadosOriginales.find(r => String(r.fbKey) === String(fbKey));
             if (!encontrado) {
                 alert("Error: No se encontró el registro.");
                 return;
