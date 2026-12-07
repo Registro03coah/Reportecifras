@@ -1,10 +1,10 @@
 // ==========================================
-// LÓGICA REPORTE J.O.S.A. (NORMALIZACIÓN DE FECHAS, REMESAS Y DESGLOSE)
+// LÓGICA REPORTE J.O.S.A. (NORMALIZACIÓN DE FECHAS, DÍA SEMANA, SEMANAL Y TOTALES)
 // ==========================================
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js";
 import { getDatabase, ref, get, onValue } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-database.js";
 
-export const VERSION_JOSA = "1.1.2";
+export const VERSION_JOSA = "1.1.3";
 
 const firebaseConfig = { 
     apiKey: "AIzaSyAE81KpvWVRKAc3l1mop6EEgCCeExq5wlo", 
@@ -20,6 +20,37 @@ const app = initializeApp(firebaseConfig);
 const db = getDatabase(app);
 
 let bdMadreGlobal = [];
+let bdTotalesGlobal = [];
+
+const MODULOS_OBJETIVO = ["50351", "50353", "50354"];
+
+const COLUMNAS_CONCEPTO = [
+    "INSCRIPCIONES",
+    "CORRECCION_DE_DATOS_PERSONALES",
+    "CAMBIO_DE_DOMICILIO",
+    "REPOSICION_REIMPRESIONES",
+    "CORR_DE_DATOS_DIRECCION",
+    "REINCORPORACION",
+    "REEMPLAZO",
+    "TOTAL_DE_TRAMITES",
+    "ENTREGADAS",
+    "ACTUALIZACION",
+    "RETIRADAS_POR_CAUSA",
+    "CRED_PROD_CANJE_POR_NUEVA"
+];
+
+const COLUMNAS_GENERAL = [
+    "INSCRIPCIONES",
+    "CORRECCION_DE_DATOS_PERSONALES",
+    "CAMBIO_DE_DOMICILIO",
+    "REPOSICION_REIMPRESIONES",
+    "CORR_DE_DATOS_DIRECCION",
+    "REINCORPORACION",
+    "REEMPLAZO",
+    "TOTAL_DE_TRAMITES",
+    "ENTREGADAS",
+    "CRED_PROD_CANJE_POR_NUEVA"
+];
 
 function actualizarVersionPieJosa() {
     const elVersion = document.getElementById("versionPieJosa") || document.querySelector("[data-version-josa]");
@@ -82,19 +113,79 @@ function obtenerFechaRegistro(reg) {
     return estandarizarFecha(reg['FECHA'] || reg['FECHA_REGISTRO'] || reg['DATE']);
 }
 
+function obtenerDiaSemana(fechaIso) {
+    const f = estandarizarFecha(fechaIso);
+    const partes = f.split('-');
+    if (partes.length !== 3) return "--";
+    const anio = parseInt(partes[0], 10);
+    const mes = parseInt(partes[1], 10) - 1;
+    const dia = parseInt(partes[2], 10);
+    const fechaObj = new Date(Date.UTC(anio, mes, dia));
+    if (isNaN(fechaObj.getTime())) return "--";
+    const dias = ["Domingo", "Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado"];
+    return dias[fechaObj.getUTCDay()];
+}
+
+// Clave de semana iniciando en Lunes (YYYY-MM-DD del lunes de esa semana)
+function obtenerClaveSemanaLunes(fechaIso) {
+    const f = estandarizarFecha(fechaIso);
+    const partes = f.split('-');
+    if (partes.length !== 3) return "Sin fecha";
+    const anio = parseInt(partes[0], 10);
+    const mes = parseInt(partes[1], 10) - 1;
+    const dia = parseInt(partes[2], 10);
+    const d = new Date(Date.UTC(anio, mes, dia));
+    if (isNaN(d.getTime())) return "Sin fecha";
+    const diaSemana = d.getUTCDay(); // 0=Dom, 1=Lun...
+    const diffLunes = diaSemana === 0 ? -6 : 1 - diaSemana;
+    d.setUTCDate(d.getUTCDate() + diffLunes);
+    const y = d.getUTCFullYear();
+    const m = String(d.getUTCMonth() + 1).padStart(2, '0');
+    const day = String(d.getUTCDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+}
+
+function formatearEtiquetaSemana(lunesIso) {
+    if (!lunesIso || lunesIso === "Sin fecha") return "Sin fecha";
+    const partes = lunesIso.split('-');
+    const inicio = new Date(Date.UTC(parseInt(partes[0], 10), parseInt(partes[1], 10) - 1, parseInt(partes[2], 10)));
+    const fin = new Date(inicio);
+    fin.setUTCDate(inicio.getUTCDate() + 6);
+    const finStr = `${fin.getUTCFullYear()}-${String(fin.getUTCMonth() + 1).padStart(2, '0')}-${String(fin.getUTCDate()).padStart(2, '0')}`;
+    return `Sem ${lunesIso} al ${finStr}`;
+}
+
+function coincideModulo(regModulo, modObjetivo) {
+    const limpio = String(regModulo || '').replace(/\D/g, '').trim();
+    if (!limpio) return false;
+    return limpio === modObjetivo || limpio.endsWith(modObjetivo) || String(regModulo || '').trim().includes(modObjetivo);
+}
+
 function cargarDatosJosa() {
     actualizarVersionPieJosa();
-    get(ref(db, 'bd_madre')).then((snapshot) => {
-        if (snapshot.exists()) {
-            let dataRaw = snapshot.val();
-            let listaOriginal = Array.isArray(dataRaw) ? dataRaw.filter(Boolean) : Object.values(dataRaw || {});
+    Promise.all([
+        get(ref(db, 'bd_madre')),
+        get(ref(db, 'bdtotales'))
+    ]).then(([snapMadre, snapTotales]) => {
+        if (snapMadre.exists()) {
+            const dataRaw = snapMadre.val();
+            const listaOriginal = Array.isArray(dataRaw) ? dataRaw.filter(Boolean) : Object.values(dataRaw || {});
             bdMadreGlobal = listaOriginal.map(normalizarObjeto);
-            console.log("✅ BD Madre cargada y fechas normalizadas. Total registros:", bdMadreGlobal.length);
         } else {
             bdMadreGlobal = [];
         }
+
+        if (snapTotales.exists()) {
+            const totRaw = snapTotales.val();
+            const totLista = Array.isArray(totRaw) ? totRaw.filter(Boolean) : Object.values(totRaw || {});
+            bdTotalesGlobal = totLista.map(normalizarObjeto);
+        } else {
+            bdTotalesGlobal = [];
+        }
+
+        console.log("✅ Datos cargados. bd_madre:", bdMadreGlobal.length, "| bdtotales:", bdTotalesGlobal.length);
         inicializarEventosFechas();
-    }).catch(err => console.error("❌ Error al cargar bd_madre:", err));
+    }).catch(err => console.error("❌ Error al cargar datos JOSA:", err));
 }
 
 function inicializarEventosFechas() {
@@ -109,9 +200,9 @@ function inicializarEventosFechas() {
 
 function buscarRemesaPorFecha(fechaBuscada) {
     if (!fechaBuscada) return "--";
-    let fBusq = estandarizarFecha(fechaBuscada);
-    let coincidencias = bdMadreGlobal.filter(reg => {
-        let fReg = obtenerFechaRegistro(reg);
+    const fBusq = estandarizarFecha(fechaBuscada);
+    const coincidencias = bdMadreGlobal.filter(reg => {
+        const fReg = obtenerFechaRegistro(reg);
         return fReg === fBusq && reg['REMESA'] !== undefined && String(reg['REMESA']).trim() !== "";
     });
 
@@ -121,14 +212,68 @@ function buscarRemesaPorFecha(fechaBuscada) {
     return remesas.join(", ");
 }
 
+function obtenerTotalesEnRango(fechaInicio, fechaFin, registrosMadreRango) {
+    // Pares MODULO|REMESA presentes en bd_madre dentro del rango de fechas
+    const paresEnMadre = new Set();
+    const fechaPorParMadre = new Map();
+
+    registrosMadreRango.forEach(reg => {
+        const rem = String(reg['REMESA'] || '').trim();
+        const modStr = String(reg['MODULO'] || '').trim();
+        const fReg = obtenerFechaRegistro(reg);
+        MODULOS_OBJETIVO.forEach(modObj => {
+            if (coincideModulo(modStr, modObj) && rem) {
+                const key = `${modObj}__${rem}`;
+                paresEnMadre.add(key);
+                if (!fechaPorParMadre.has(key) && fReg) {
+                    fechaPorParMadre.set(key, fReg);
+                }
+            }
+        });
+    });
+
+    return bdTotalesGlobal
+        .filter(reg => {
+            const rem = String(reg['REMESA'] || '').trim();
+            const modStr = String(reg['MODULO'] || '').trim();
+            const fTot = obtenerFechaRegistro(reg);
+
+            const coincideModObj = MODULOS_OBJETIVO.some(modObj => coincideModulo(modStr, modObj));
+            if (!coincideModObj) return false;
+
+            if (fTot && fTot >= fechaInicio && fTot <= fechaFin) return true;
+
+            for (const modObj of MODULOS_OBJETIVO) {
+                if (coincideModulo(modStr, modObj) && rem && paresEnMadre.has(`${modObj}__${rem}`)) {
+                    return true;
+                }
+            }
+            return false;
+        })
+        .map(reg => {
+            const rem = String(reg['REMESA'] || '').trim();
+            const modStr = String(reg['MODULO'] || '').trim();
+            let fechaEfectiva = obtenerFechaRegistro(reg);
+            if (!fechaEfectiva) {
+                for (const modObj of MODULOS_OBJETIVO) {
+                    if (coincideModulo(modStr, modObj) && rem && fechaPorParMadre.has(`${modObj}__${rem}`)) {
+                        fechaEfectiva = fechaPorParMadre.get(`${modObj}__${rem}`);
+                        break;
+                    }
+                }
+            }
+            return { ...reg, _FECHA_EFECTIVA: fechaEfectiva };
+        });
+}
+
 function procesarFiltroJosa() {
     const fechaInicioVal = document.getElementById('inputFechaInicio').value;
     const fechaFinVal = document.getElementById('inputFechaFin').value;
     const badgeRemesaInicio = document.getElementById('badgeRemesaInicio');
     const badgeRemesaFin = document.getElementById('badgeRemesaFin');
 
-    let fechaInicio = estandarizarFecha(fechaInicioVal);
-    let fechaFin = estandarizarFecha(fechaFinVal);
+    const fechaInicio = estandarizarFecha(fechaInicioVal);
+    const fechaFin = estandarizarFecha(fechaFinVal);
 
     if (badgeRemesaInicio) {
         badgeRemesaInicio.innerText = fechaInicio ? `Remesa: ${buscarRemesaPorFecha(fechaInicio)}` : "Remesa: --";
@@ -142,17 +287,19 @@ function procesarFiltroJosa() {
         return;
     }
 
-    let registrosRango = bdMadreGlobal.filter(reg => {
-        let fReg = obtenerFechaRegistro(reg);
+    const registrosMadreRango = bdMadreGlobal.filter(reg => {
+        const fReg = obtenerFechaRegistro(reg);
         if (!fReg) return false;
         return fReg >= fechaInicio && fReg <= fechaFin;
     });
 
-    console.log(`Registros encontrados entre ${fechaInicio} y ${fechaFin}:`, registrosRango.length);
+    const registrosTotalesRango = obtenerTotalesEnRango(fechaInicio, fechaFin, registrosMadreRango);
 
-    renderTablaGeneral(registrosRango);
-    renderTablaModulos(registrosRango);
-    renderDesgloseModulosRemesas(registrosRango);
+    renderTablaGeneral(registrosTotalesRango.length > 0 ? registrosTotalesRango : registrosMadreRango);
+    renderTablaModulos(registrosTotalesRango.length > 0 ? registrosTotalesRango : registrosMadreRango);
+    renderDesgloseTotalesRemesas(registrosTotalesRango);
+    renderDesgloseSemanalTotales(registrosTotalesRango);
+    renderDesgloseDiarioMadre(registrosMadreRango);
 }
 
 // TABLA 1: Consolidado Distrital
@@ -161,29 +308,23 @@ function renderTablaGeneral(registros) {
     if (!tbody) return;
     tbody.innerHTML = "";
 
-    if (registros.length === 0) {
+    if (!registros || registros.length === 0) {
         tbody.innerHTML = `<tr><td colspan="11" class="text-muted py-3">No hay registros en el rango de fechas seleccionado.</td></tr>`;
         return;
     }
 
-    const columnasSuma = [
-        "INSCRIPCIONES", "CORRECCION_DE_DATOS_PERSONALES", "CAMBIO_DE_DOMICILIO", 
-        "REPOSICION_REIMPRESIONES", "CORR_DE_DATOS_DIRECCION", "REINCORPORACION", 
-        "REEMPLAZO", "TOTAL_DE_TRAMITES", "ENTREGADAS", "CRED_PROD_CANJE_POR_NUEVA"
-    ];
-
-    let tr = document.createElement('tr');
+    const tr = document.createElement('tr');
     tr.className = "fila-totales";
-    
-    let tdDtto = document.createElement('td');
+
+    const tdDtto = document.createElement('td');
     tdDtto.innerText = "03";
     tr.appendChild(tdDtto);
 
-    columnasSuma.forEach(col => {
-        let td = document.createElement('td');
+    COLUMNAS_GENERAL.forEach(col => {
+        const td = document.createElement('td');
         let sumaCol = 0;
         registros.forEach(r => {
-            let claveReal = regTieneColumna(r, col);
+            const claveReal = regTieneColumna(r, col);
             sumaCol += aNumero(r[claveReal]);
         });
         td.innerText = sumaCol;
@@ -199,44 +340,33 @@ function renderTablaModulos(registros) {
     if (!tbody) return;
     tbody.innerHTML = "";
 
-    if (registros.length === 0) {
+    if (!registros || registros.length === 0) {
         tbody.innerHTML = `<tr><td colspan="13" class="text-muted py-3">No hay registros en el rango de fechas seleccionado.</td></tr>`;
         return;
     }
 
-    const modulosList = ["50351", "50353", "50354"];
-    const columnasMod = [
-        "INSCRIPCIONES", "CORRECCION_DE_DATOS_PERSONALES", "CAMBIO_DE_DOMICILIO", 
-        "REPOSICION_REIMPRESIONES", "CORR__DE_DATOS_DIRECCION", "REINCORPORACION", 
-        "REEMPLAZO", "TOTAL_DE_TRAMITES", "ENTREGADAS", "ACTUALIZACION", 
-        "RETIRADAS_POR_CAUSA", "CRED_PROD_CANJE_POR_NUEVA"
-    ];
+    const granTotalMod = {};
+    COLUMNAS_CONCEPTO.forEach(c => granTotalMod[c] = 0);
 
-    let granTotalMod = {};
-    columnasMod.forEach(c => granTotalMod[c] = 0);
+    MODULOS_OBJETIVO.forEach(modNombre => {
+        const regsMod = registros.filter(r => coincideModulo(r['MODULO'], modNombre));
 
-    modulosList.forEach(modNombre => {
-        let regsMod = registros.filter(r => {
-            let mVal = String(r['MODULO'] || '').trim();
-            return mVal.includes(modNombre);
-        });
-        
-        let trMod = document.createElement('tr');
-        let tdMod = document.createElement('td');
+        const trMod = document.createElement('tr');
+        const tdMod = document.createElement('td');
         tdMod.className = "fw-bold text-primary";
         tdMod.innerText = modNombre;
         trMod.appendChild(tdMod);
 
-        columnasMod.forEach(col => {
+        COLUMNAS_CONCEPTO.forEach(col => {
             let sumaModCol = 0;
             regsMod.forEach(r => {
-                let claveReal = regTieneColumna(r, col);
+                const claveReal = regTieneColumna(r, col);
                 sumaModCol += aNumero(r[claveReal]);
             });
 
             granTotalMod[col] += sumaModCol;
 
-            let td = document.createElement('td');
+            const td = document.createElement('td');
             td.innerText = sumaModCol;
             trMod.appendChild(td);
         });
@@ -244,14 +374,14 @@ function renderTablaModulos(registros) {
         tbody.appendChild(trMod);
     });
 
-    let trTotal = document.createElement('tr');
+    const trTotal = document.createElement('tr');
     trTotal.className = "fila-totales";
-    let tdLabel = document.createElement('td');
+    const tdLabel = document.createElement('td');
     tdLabel.innerText = "TOTAL";
     trTotal.appendChild(tdLabel);
 
-    columnasMod.forEach(col => {
-        let td = document.createElement('td');
+    COLUMNAS_CONCEPTO.forEach(col => {
+        const td = document.createElement('td');
         td.innerText = granTotalMod[col];
         trTotal.appendChild(td);
     });
@@ -259,54 +389,40 @@ function renderTablaModulos(registros) {
     tbody.appendChild(trTotal);
 }
 
-// TABLA 3: Desglose de remesas y registros por módulo en el rango de fechas
-function renderDesgloseModulosRemesas(registros) {
-    const tbody = document.getElementById('tbodyJosaDesglose');
+// TABLA 3: Desglose de Remesas (bdtotales) por Módulo en el rango
+function renderDesgloseTotalesRemesas(registrosTotales) {
+    const tbody = document.getElementById('tbodyJosaTotalesRemesas');
     if (!tbody) return;
     tbody.innerHTML = "";
 
-    if (registros.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="15" class="text-muted py-3">No hay registros de remesas en el rango de fechas seleccionado.</td></tr>`;
+    if (!registrosTotales || registrosTotales.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="15" class="text-muted py-3">No hay remesas en bdtotales para el rango de fechas seleccionado.</td></tr>`;
         return;
     }
 
-    const modulosList = ["50351", "50353", "50354"];
-    const columnasDesglose = [
-        "INSCRIPCIONES", "CORRECCION_DE_DATOS_PERSONALES", "CAMBIO_DE_DOMICILIO",
-        "REPOSICION_REIMPRESIONES", "CORR__DE_DATOS_DIRECCION", "REINCORPORACION",
-        "REEMPLAZO", "TOTAL_DE_TRAMITES", "ENTREGADAS", "ACTUALIZACION",
-        "RETIRADAS_POR_CAUSA", "CRED_PROD_CANJE_POR_NUEVA"
-    ];
+    let filasPintadas = 0;
 
-    let totalFilasPintadas = 0;
-
-    modulosList.forEach(modNombre => {
-        const regsMod = registros
-            .filter(r => String(r['MODULO'] || '').trim().includes(modNombre))
-            .sort((a, b) => {
-                const fa = obtenerFechaRegistro(a);
-                const fb = obtenerFechaRegistro(b);
-                if (fa !== fb) return fa.localeCompare(fb);
-                return String(a['REMESA'] || '').localeCompare(String(b['REMESA'] || ''), undefined, { numeric: true });
-            });
+    MODULOS_OBJETIVO.forEach(modNombre => {
+        const regsMod = registrosTotales
+            .filter(r => coincideModulo(r['MODULO'], modNombre))
+            .sort((a, b) => String(a['REMESA'] || '').localeCompare(String(b['REMESA'] || ''), undefined, { numeric: true }));
 
         if (regsMod.length === 0) return;
 
-        // Encabezado de bloque del módulo
         const trEnc = document.createElement('tr');
         trEnc.className = "table-secondary";
-        trEnc.innerHTML = `<td colspan="15" class="text-start fw-bold text-dark py-1"><i class="bi bi-layers-fill text-primary"></i> Módulo ${modNombre} (${regsMod.length} registro(s) en rango)</td>`;
+        trEnc.innerHTML = `<td colspan="15" class="text-start fw-bold text-dark py-1"><i class="bi bi-archive-fill text-primary"></i> Módulo ${modNombre} — Remesas en bdtotales (${regsMod.length})</td>`;
         tbody.appendChild(trEnc);
 
         const subtotales = {};
-        columnasDesglose.forEach(c => subtotales[c] = 0);
+        COLUMNAS_CONCEPTO.forEach(c => subtotales[c] = 0);
 
         regsMod.forEach(reg => {
-            totalFilasPintadas++;
+            filasPintadas++;
             const remesaTxt = reg['REMESA'] !== undefined && String(reg['REMESA']).trim() !== ""
                 ? String(reg['REMESA']).trim()
                 : "Sin remesa";
-            const fechaTxt = obtenerFechaRegistro(reg) || "--";
+            const idMacTxt = reg['IDMAC'] ? String(reg['IDMAC']).trim() : "--";
 
             const trFila = document.createElement('tr');
 
@@ -320,34 +436,33 @@ function renderDesgloseModulosRemesas(registros) {
             tdRem.innerText = remesaTxt;
             trFila.appendChild(tdRem);
 
-            const tdFec = document.createElement('td');
-            tdFec.innerText = fechaTxt;
-            trFila.appendChild(tdFec);
+            const tdId = document.createElement('td');
+            tdId.innerText = idMacTxt;
+            trFila.appendChild(tdId);
 
-            columnasDesglose.forEach(col => {
+            COLUMNAS_CONCEPTO.forEach(col => {
                 const claveReal = regTieneColumna(reg, col);
-                const valorNum = aNumero(reg[claveReal]);
-                subtotales[col] += valorNum;
+                const valNum = aNumero(reg[claveReal]);
+                subtotales[col] += valNum;
 
                 const tdVal = document.createElement('td');
-                tdVal.innerText = valorNum;
+                tdVal.innerText = valNum;
                 trFila.appendChild(tdVal);
             });
 
             tbody.appendChild(trFila);
         });
 
-        // Fila subtotal del módulo
         const trSub = document.createElement('tr');
         trSub.className = "fila-totales";
 
         const tdSubLabel = document.createElement('td');
         tdSubLabel.colSpan = 3;
         tdSubLabel.className = "text-end";
-        tdSubLabel.innerText = `SUBTOTAL MÓDULO ${modNombre}:`;
+        tdSubLabel.innerText = `SUBTOTAL TOTALES MÓDULO ${modNombre}:`;
         trSub.appendChild(tdSubLabel);
 
-        columnasDesglose.forEach(col => {
+        COLUMNAS_CONCEPTO.forEach(col => {
             const tdSubVal = document.createElement('td');
             tdSubVal.innerText = subtotales[col];
             trSub.appendChild(tdSubVal);
@@ -356,8 +471,200 @@ function renderDesgloseModulosRemesas(registros) {
         tbody.appendChild(trSub);
     });
 
-    if (totalFilasPintadas === 0) {
-        tbody.innerHTML = `<tr><td colspan="15" class="text-muted py-3">No hay registros para los módulos 50351, 50353 o 50354 en el rango seleccionado.</td></tr>`;
+    if (filasPintadas === 0) {
+        tbody.innerHTML = `<tr><td colspan="15" class="text-muted py-3">No hay remesas para los módulos 50351, 50353 o 50354 en el rango seleccionado.</td></tr>`;
+    }
+}
+
+// TABLA 4: Desglose por Semana (bdtotales) por Módulo
+function renderDesgloseSemanalTotales(registrosTotales) {
+    const tbody = document.getElementById('tbodyJosaSemanal');
+    if (!tbody) return;
+    tbody.innerHTML = "";
+
+    if (!registrosTotales || registrosTotales.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="15" class="text-muted py-3">No hay datos semanales de bdtotales para el rango seleccionado.</td></tr>`;
+        return;
+    }
+
+    let filasPintadas = 0;
+
+    MODULOS_OBJETIVO.forEach(modNombre => {
+        const regsMod = registrosTotales.filter(r => coincideModulo(r['MODULO'], modNombre));
+        if (regsMod.length === 0) return;
+
+        const gruposSemana = new Map();
+
+        regsMod.forEach(reg => {
+            const fechaRef = reg['_FECHA_EFECTIVA'] || obtenerFechaRegistro(reg);
+            const claveSem = obtenerClaveSemanaLunes(fechaRef);
+            if (!gruposSemana.has(claveSem)) {
+                gruposSemana.set(claveSem, {
+                    remesas: new Set(),
+                    totales: Object.fromEntries(COLUMNAS_CONCEPTO.map(c => [c, 0]))
+                });
+            }
+            const grupo = gruposSemana.get(claveSem);
+            if (reg['REMESA']) grupo.remesas.add(String(reg['REMESA']).trim());
+
+            COLUMNAS_CONCEPTO.forEach(col => {
+                const claveReal = regTieneColumna(reg, col);
+                grupo.totales[col] += aNumero(reg[claveReal]);
+            });
+        });
+
+        const semanasOrdenadas = Array.from(gruposSemana.keys()).sort((a, b) => a.localeCompare(b));
+
+        const trEnc = document.createElement('tr');
+        trEnc.className = "table-secondary";
+        trEnc.innerHTML = `<td colspan="15" class="text-start fw-bold text-dark py-1"><i class="bi bi-calendar-week text-primary"></i> Módulo ${modNombre} — Desglose Semanal (bdtotales)</td>`;
+        tbody.appendChild(trEnc);
+
+        const subMod = Object.fromEntries(COLUMNAS_CONCEPTO.map(c => [c, 0]));
+
+        semanasOrdenadas.forEach(semKey => {
+            filasPintadas++;
+            const info = gruposSemana.get(semKey);
+            const trFila = document.createElement('tr');
+
+            const tdMod = document.createElement('td');
+            tdMod.className = "fw-bold text-primary";
+            tdMod.innerText = modNombre;
+            trFila.appendChild(tdMod);
+
+            const tdSem = document.createElement('td');
+            tdSem.className = "fw-semibold";
+            tdSem.innerText = formatearEtiquetaSemana(semKey);
+            trFila.appendChild(tdSem);
+
+            const tdRems = document.createElement('td');
+            tdRems.innerText = Array.from(info.remesas).join(", ") || "--";
+            trFila.appendChild(tdRems);
+
+            COLUMNAS_CONCEPTO.forEach(col => {
+                const v = info.totales[col];
+                subMod[col] += v;
+                const tdVal = document.createElement('td');
+                tdVal.innerText = v;
+                trFila.appendChild(tdVal);
+            });
+
+            tbody.appendChild(trFila);
+        });
+
+        const trSub = document.createElement('tr');
+        trSub.className = "fila-totales";
+        const tdSubLabel = document.createElement('td');
+        tdSubLabel.colSpan = 3;
+        tdSubLabel.className = "text-end";
+        tdSubLabel.innerText = `SUBTOTAL SEMANAL MÓDULO ${modNombre}:`;
+        trSub.appendChild(tdSubLabel);
+
+        COLUMNAS_CONCEPTO.forEach(col => {
+            const tdSubVal = document.createElement('td');
+            tdSubVal.innerText = subMod[col];
+            trSub.appendChild(tdSubVal);
+        });
+
+        tbody.appendChild(trSub);
+    });
+
+    if (filasPintadas === 0) {
+        tbody.innerHTML = `<tr><td colspan="15" class="text-muted py-3">No hay datos semanales para los módulos 50351, 50353 o 50354 en el rango seleccionado.</td></tr>`;
+    }
+}
+
+// TABLA 5: Desglose Diario (bd_madre) con Día de la Semana
+function renderDesgloseDiarioMadre(registrosMadre) {
+    const tbody = document.getElementById('tbodyJosaDiario');
+    if (!tbody) return;
+    tbody.innerHTML = "";
+
+    if (!registrosMadre || registrosMadre.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="16" class="text-muted py-3">No hay registros diarios en bd_madre para el rango seleccionado.</td></tr>`;
+        return;
+    }
+
+    let filasPintadas = 0;
+
+    MODULOS_OBJETIVO.forEach(modNombre => {
+        const regsMod = registrosMadre
+            .filter(r => coincideModulo(r['MODULO'], modNombre))
+            .sort((a, b) => {
+                const fa = obtenerFechaRegistro(a);
+                const fb = obtenerFechaRegistro(b);
+                if (fa !== fb) return fa.localeCompare(fb);
+                return String(a['REMESA'] || '').localeCompare(String(b['REMESA'] || ''), undefined, { numeric: true });
+            });
+
+        if (regsMod.length === 0) return;
+
+        const trEnc = document.createElement('tr');
+        trEnc.className = "table-secondary";
+        trEnc.innerHTML = `<td colspan="16" class="text-start fw-bold text-dark py-1"><i class="bi bi-calendar-day text-primary"></i> Módulo ${modNombre} — Desglose Diario (bd_madre)</td>`;
+        tbody.appendChild(trEnc);
+
+        const subMod = Object.fromEntries(COLUMNAS_CONCEPTO.map(c => [c, 0]));
+
+        regsMod.forEach(reg => {
+            filasPintadas++;
+            const fechaTxt = obtenerFechaRegistro(reg) || "--";
+            const diaSemTxt = fechaTxt !== "--" ? obtenerDiaSemana(fechaTxt) : "--";
+            const remesaTxt = reg['REMESA'] !== undefined && String(reg['REMESA']).trim() !== ""
+                ? String(reg['REMESA']).trim()
+                : "--";
+
+            const trFila = document.createElement('tr');
+
+            const tdMod = document.createElement('td');
+            tdMod.className = "fw-bold text-primary";
+            tdMod.innerText = modNombre;
+            trFila.appendChild(tdMod);
+
+            const tdFec = document.createElement('td');
+            tdFec.innerText = fechaTxt;
+            trFila.appendChild(tdFec);
+
+            const tdDia = document.createElement('td');
+            tdDia.className = "fw-semibold";
+            tdDia.innerText = diaSemTxt;
+            trFila.appendChild(tdDia);
+
+            const tdRem = document.createElement('td');
+            tdRem.innerText = remesaTxt;
+            trFila.appendChild(tdRem);
+
+            COLUMNAS_CONCEPTO.forEach(col => {
+                const claveReal = regTieneColumna(reg, col);
+                const v = aNumero(reg[claveReal]);
+                subMod[col] += v;
+                const tdVal = document.createElement('td');
+                tdVal.innerText = v;
+                trFila.appendChild(tdVal);
+            });
+
+            tbody.appendChild(trFila);
+        });
+
+        const trSub = document.createElement('tr');
+        trSub.className = "fila-totales";
+        const tdSubLabel = document.createElement('td');
+        tdSubLabel.colSpan = 4;
+        tdSubLabel.className = "text-end";
+        tdSubLabel.innerText = `SUBTOTAL DIARIO MÓDULO ${modNombre}:`;
+        trSub.appendChild(tdSubLabel);
+
+        COLUMNAS_CONCEPTO.forEach(col => {
+            const tdSubVal = document.createElement('td');
+            tdSubVal.innerText = subMod[col];
+            trSub.appendChild(tdSubVal);
+        });
+
+        tbody.appendChild(trSub);
+    });
+
+    if (filasPintadas === 0) {
+        tbody.innerHTML = `<tr><td colspan="16" class="text-muted py-3">No hay registros diarios para los módulos 50351, 50353 o 50354 en el rango seleccionado.</td></tr>`;
     }
 }
 
