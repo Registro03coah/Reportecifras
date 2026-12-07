@@ -1,8 +1,10 @@
 // ==========================================
-// LÓGICA REPORTE J.O.S.A. (NORMALIZACIÓN DE FECHAS Y REMESAS)
+// LÓGICA REPORTE J.O.S.A. (NORMALIZACIÓN DE FECHAS, REMESAS Y DESGLOSE)
 // ==========================================
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js";
 import { getDatabase, ref, get, onValue } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-database.js";
+
+export const VERSION_JOSA = "1.1.2";
 
 const firebaseConfig = { 
     apiKey: "AIzaSyAE81KpvWVRKAc3l1mop6EEgCCeExq5wlo", 
@@ -19,6 +21,13 @@ const db = getDatabase(app);
 
 let bdMadreGlobal = [];
 
+function actualizarVersionPieJosa() {
+    const elVersion = document.getElementById("versionPieJosa") || document.querySelector("[data-version-josa]");
+    if (elVersion) {
+        elVersion.innerText = `v${VERSION_JOSA}`;
+    }
+}
+
 onValue(ref(db, ".info/connected"), (s) => {
     let sem = document.getElementById("semaforoConexion");
     if (sem) {
@@ -27,13 +36,21 @@ onValue(ref(db, ".info/connected"), (s) => {
     }
 });
 
+function aNumero(val) {
+    if (val === undefined || val === null || val === "") return 0;
+    const limpio = String(val).replace(/,/g, "").trim();
+    const num = parseFloat(limpio);
+    return isNaN(num) ? 0 : num;
+}
+
 function normalizarObjeto(item) {
     let limpio = {};
+    if (!item || typeof item !== "object") return limpio;
     for (let key in item) {
-        let nuevaKey = key.toUpperCase().trim();
+        let nuevaKey = String(key || "").toUpperCase().trim();
+        if (!nuevaKey) continue;
         let val = item[key];
         
-        // Si la clave es una fecha, estandarizarla de DD/MM/YYYY o YYYY/MM/DD a YYYY-MM-DD para comparar de forma uniforme
         if (nuevaKey.includes('FECHA') || nuevaKey === 'DATE') {
             val = estandarizarFecha(val);
         }
@@ -47,26 +64,30 @@ function normalizarObjeto(item) {
 function estandarizarFecha(fechaStr) {
     if (!fechaStr) return "";
     let limpio = String(fechaStr).trim().substring(0, 10);
-    
-    // Si viene con diagonales (ej. 01/01/2026 o 2026/01/01), cambiarlas a guiones
     limpio = limpio.replace(/\//g, '-');
     
-    // Si el formato detectado es DD-MM-YYYY (ej. 31-10-2026), pasarlo a YYYY-MM-DD para que el ordenamiento y filtros funcionen perfecto
     let partes = limpio.split('-');
     if (partes.length === 3) {
         if (partes[0].length === 2 && partes[2].length === 4) {
-            // Es DD-MM-YYYY -> convertir a YYYY-MM-DD
-            return `${partes[2]}-${partes[1]}-${partes[0]}`;
+            return `${partes[2]}-${partes[1].padStart(2, '0')}-${partes[0].padStart(2, '0')}`;
+        }
+        if (partes[0].length === 4) {
+            return `${partes[0]}-${partes[1].padStart(2, '0')}-${partes[2].padStart(2, '0')}`;
         }
     }
     return limpio;
 }
 
+function obtenerFechaRegistro(reg) {
+    return estandarizarFecha(reg['FECHA'] || reg['FECHA_REGISTRO'] || reg['DATE']);
+}
+
 function cargarDatosJosa() {
+    actualizarVersionPieJosa();
     get(ref(db, 'bd_madre')).then((snapshot) => {
         if (snapshot.exists()) {
             let dataRaw = snapshot.val();
-            let listaOriginal = Array.isArray(dataRaw) ? dataRaw : Object.values(dataRaw);
+            let listaOriginal = Array.isArray(dataRaw) ? dataRaw.filter(Boolean) : Object.values(dataRaw || {});
             bdMadreGlobal = listaOriginal.map(normalizarObjeto);
             console.log("✅ BD Madre cargada y fechas normalizadas. Total registros:", bdMadreGlobal.length);
         } else {
@@ -89,11 +110,15 @@ function inicializarEventosFechas() {
 function buscarRemesaPorFecha(fechaBuscada) {
     if (!fechaBuscada) return "--";
     let fBusq = estandarizarFecha(fechaBuscada);
-    let regEncontrado = bdMadreGlobal.find(reg => {
-        let fReg = estandarizarFecha(reg['FECHA'] || reg['FECHA_REGISTRO'] || reg['DATE']);
-        return fReg === fBusq;
+    let coincidencias = bdMadreGlobal.filter(reg => {
+        let fReg = obtenerFechaRegistro(reg);
+        return fReg === fBusq && reg['REMESA'] !== undefined && String(reg['REMESA']).trim() !== "";
     });
-    return regEncontrado && regEncontrado['REMESA'] ? String(regEncontrado['REMESA']).trim() : "No asignada";
+
+    if (coincidencias.length === 0) return "No asignada";
+
+    const remesas = [...new Set(coincidencias.map(r => String(r['REMESA']).trim()))];
+    return remesas.join(", ");
 }
 
 function procesarFiltroJosa() {
@@ -105,18 +130,12 @@ function procesarFiltroJosa() {
     let fechaInicio = estandarizarFecha(fechaInicioVal);
     let fechaFin = estandarizarFecha(fechaFinVal);
 
-    if (fechaInicio) {
-        let remIni = buscarRemesaPorFecha(fechaInicio);
-        badgeRemesaInicio.innerText = `Remesa: ${remIni}`;
-    } else {
-        badgeRemesaInicio.innerText = "Remesa: --";
+    if (badgeRemesaInicio) {
+        badgeRemesaInicio.innerText = fechaInicio ? `Remesa: ${buscarRemesaPorFecha(fechaInicio)}` : "Remesa: --";
     }
 
-    if (fechaFin) {
-        let remFin = buscarRemesaPorFecha(fechaFin);
-        badgeRemesaFin.innerText = `Remesa: ${remFin}`;
-    } else {
-        badgeRemesaFin.innerText = "Remesa: --";
+    if (badgeRemesaFin) {
+        badgeRemesaFin.innerText = fechaFin ? `Remesa: ${buscarRemesaPorFecha(fechaFin)}` : "Remesa: --";
     }
 
     if (!fechaInicio || !fechaFin) {
@@ -124,7 +143,7 @@ function procesarFiltroJosa() {
     }
 
     let registrosRango = bdMadreGlobal.filter(reg => {
-        let fReg = estandarizarFecha(reg['FECHA'] || reg['FECHA_REGISTRO'] || reg['DATE']);
+        let fReg = obtenerFechaRegistro(reg);
         if (!fReg) return false;
         return fReg >= fechaInicio && fReg <= fechaFin;
     });
@@ -133,6 +152,7 @@ function procesarFiltroJosa() {
 
     renderTablaGeneral(registrosRango);
     renderTablaModulos(registrosRango);
+    renderDesgloseModulosRemesas(registrosRango);
 }
 
 // TABLA 1: Consolidado Distrital
@@ -164,8 +184,7 @@ function renderTablaGeneral(registros) {
         let sumaCol = 0;
         registros.forEach(r => {
             let claveReal = regTieneColumna(r, col);
-            let v = parseFloat(r[claveReal] || 0);
-            if (!isNaN(v)) sumaCol += v;
+            sumaCol += aNumero(r[claveReal]);
         });
         td.innerText = sumaCol;
         tr.appendChild(td);
@@ -212,8 +231,7 @@ function renderTablaModulos(registros) {
             let sumaModCol = 0;
             regsMod.forEach(r => {
                 let claveReal = regTieneColumna(r, col);
-                let v = parseFloat(r[claveReal] || 0);
-                if (!isNaN(v)) sumaModCol += v;
+                sumaModCol += aNumero(r[claveReal]);
             });
 
             granTotalMod[col] += sumaModCol;
@@ -241,13 +259,128 @@ function renderTablaModulos(registros) {
     tbody.appendChild(trTotal);
 }
 
+// TABLA 3: Desglose de remesas y registros por módulo en el rango de fechas
+function renderDesgloseModulosRemesas(registros) {
+    const tbody = document.getElementById('tbodyJosaDesglose');
+    if (!tbody) return;
+    tbody.innerHTML = "";
+
+    if (registros.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="15" class="text-muted py-3">No hay registros de remesas en el rango de fechas seleccionado.</td></tr>`;
+        return;
+    }
+
+    const modulosList = ["50351", "50353", "50354"];
+    const columnasDesglose = [
+        "INSCRIPCIONES", "CORRECCION_DE_DATOS_PERSONALES", "CAMBIO_DE_DOMICILIO",
+        "REPOSICION_REIMPRESIONES", "CORR__DE_DATOS_DIRECCION", "REINCORPORACION",
+        "REEMPLAZO", "TOTAL_DE_TRAMITES", "ENTREGADAS", "ACTUALIZACION",
+        "RETIRADAS_POR_CAUSA", "CRED_PROD_CANJE_POR_NUEVA"
+    ];
+
+    let totalFilasPintadas = 0;
+
+    modulosList.forEach(modNombre => {
+        const regsMod = registros
+            .filter(r => String(r['MODULO'] || '').trim().includes(modNombre))
+            .sort((a, b) => {
+                const fa = obtenerFechaRegistro(a);
+                const fb = obtenerFechaRegistro(b);
+                if (fa !== fb) return fa.localeCompare(fb);
+                return String(a['REMESA'] || '').localeCompare(String(b['REMESA'] || ''), undefined, { numeric: true });
+            });
+
+        if (regsMod.length === 0) return;
+
+        // Encabezado de bloque del módulo
+        const trEnc = document.createElement('tr');
+        trEnc.className = "table-secondary";
+        trEnc.innerHTML = `<td colspan="15" class="text-start fw-bold text-dark py-1"><i class="bi bi-layers-fill text-primary"></i> Módulo ${modNombre} (${regsMod.length} registro(s) en rango)</td>`;
+        tbody.appendChild(trEnc);
+
+        const subtotales = {};
+        columnasDesglose.forEach(c => subtotales[c] = 0);
+
+        regsMod.forEach(reg => {
+            totalFilasPintadas++;
+            const remesaTxt = reg['REMESA'] !== undefined && String(reg['REMESA']).trim() !== ""
+                ? String(reg['REMESA']).trim()
+                : "Sin remesa";
+            const fechaTxt = obtenerFechaRegistro(reg) || "--";
+
+            const trFila = document.createElement('tr');
+
+            const tdMod = document.createElement('td');
+            tdMod.className = "fw-bold text-primary";
+            tdMod.innerText = modNombre;
+            trFila.appendChild(tdMod);
+
+            const tdRem = document.createElement('td');
+            tdRem.className = "fw-semibold";
+            tdRem.innerText = remesaTxt;
+            trFila.appendChild(tdRem);
+
+            const tdFec = document.createElement('td');
+            tdFec.innerText = fechaTxt;
+            trFila.appendChild(tdFec);
+
+            columnasDesglose.forEach(col => {
+                const claveReal = regTieneColumna(reg, col);
+                const valorNum = aNumero(reg[claveReal]);
+                subtotales[col] += valorNum;
+
+                const tdVal = document.createElement('td');
+                tdVal.innerText = valorNum;
+                trFila.appendChild(tdVal);
+            });
+
+            tbody.appendChild(trFila);
+        });
+
+        // Fila subtotal del módulo
+        const trSub = document.createElement('tr');
+        trSub.className = "fila-totales";
+
+        const tdSubLabel = document.createElement('td');
+        tdSubLabel.colSpan = 3;
+        tdSubLabel.className = "text-end";
+        tdSubLabel.innerText = `SUBTOTAL MÓDULO ${modNombre}:`;
+        trSub.appendChild(tdSubLabel);
+
+        columnasDesglose.forEach(col => {
+            const tdSubVal = document.createElement('td');
+            tdSubVal.innerText = subtotales[col];
+            trSub.appendChild(tdSubVal);
+        });
+
+        tbody.appendChild(trSub);
+    });
+
+    if (totalFilasPintadas === 0) {
+        tbody.innerHTML = `<tr><td colspan="15" class="text-muted py-3">No hay registros para los módulos 50351, 50353 o 50354 en el rango seleccionado.</td></tr>`;
+    }
+}
+
+function limpiarClaveComparacion(k) {
+    return String(k || "")
+        .toUpperCase()
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .replace(/[^A-Z0-9]/g, "");
+}
+
 function regTieneColumna(sampleObj, colKey) {
     if (!sampleObj) return colKey;
     if (sampleObj[colKey] !== undefined) return colKey;
-    let alt1 = colKey.replace('CORR__', 'CORR_');
+
+    const alt1 = colKey.replace('CORR__', 'CORR_');
     if (sampleObj[alt1] !== undefined) return alt1;
-    let llaveEncontrada = Object.keys(sampleObj).find(k => k.toUpperCase().includes(colKey.replace(/_/g, '')));
-    return llaveEncontrada !== undefined ? llaveEncontrada : colKey;
+
+    const targetLimpio = limpiarClaveComparacion(colKey);
+    const llaveExactaLimpia = Object.keys(sampleObj).find(k => limpiarClaveComparacion(k) === targetLimpio);
+    if (llaveExactaLimpia !== undefined) return llaveExactaLimpia;
+
+    return colKey;
 }
 
 window.copiarTablaExcel = function(idTabla) {
@@ -264,6 +397,6 @@ window.copiarTablaExcel = function(idTabla) {
         alert("Error al copiar la tabla.");
     }
     window.getSelection().removeAllRanges();
-}
+};
 
 cargarDatosJosa();
